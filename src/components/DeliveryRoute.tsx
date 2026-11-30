@@ -32,9 +32,9 @@ import { Order } from '../lib/types.supabase';
 import { useDriverRoute } from '../hooks/useDriverRoute';
 import { handleCompleteDelivery } from '../services/deliveryService';
 import { exportToPDF } from '../utils/pdfExport';
-import { namesMatch } from '../utils/nameHelper';
+import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 
-export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) {
+export default function DeliveryRoute({ userRole, userName }: { userRole?: string | null; userName?: string | null } = {}) {
   const [deliveries, setDeliveries] = useState<Order[]>([]);
   const [customersList, setCustomersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -183,7 +183,7 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
 
     // Cargar confirmacion de asignacion del dia
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDateString();
       const isConfirmed = localStorage.getItem(`qw_assignment_confirmed_${today}`) === 'true';
       setIsAssignmentConfirmed(isConfirmed);
     } catch (_) {}
@@ -361,10 +361,10 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
     overrideEmptySmall?: number
   ) => {
     const session = getSessionInfo();
-    const driverName = session?.user_name;
+    const driverName = userName || session?.user_name;
     if (!driverName) return;
 
-    const today = new Date().toLocaleDateString('sv-SE');
+    const today = getLocalDateString();
     try {
       const { data: todayAtt } = await supabase
         .from('daily_attendance')
@@ -373,7 +373,7 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
 
       let existing = (todayAtt || []).find(a => namesMatch(a.user_name, driverName));
       if (!existing) {
-        const { data: createdAtt } = await supabase
+        const { data: createdAtt, error: createErr } = await supabase
           .from('daily_attendance')
           .insert([{
             user_name: driverName,
@@ -384,12 +384,30 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
           }])
           .select()
           .single();
-        if (createdAtt) existing = createdAtt;
+        if (!createErr && createdAtt) {
+          existing = createdAtt;
+        } else {
+          // Fallback si columna user_role no existe aún
+          const { data: fallbackAtt } = await supabase
+            .from('daily_attendance')
+            .insert([{
+              user_name: driverName,
+              work_date: today,
+              check_in: new Date().toISOString(),
+              last_location: { trips: [] }
+            }])
+            .select()
+            .single();
+          if (fallbackAtt) existing = fallbackAtt;
+        }
       }
       if (!existing) return;
 
       const lastLoc = parseJsonFields(existing.last_location);
-      const trips = lastLoc.trips || [];
+      const sourceTrips = (Array.isArray(lastLoc.trips) && lastLoc.trips.length > 0)
+        ? lastLoc.trips
+        : (Array.isArray(lastLoc.driver_session?.trips) ? lastLoc.driver_session.trips : []);
+      const trips = sourceTrips.map((t: any) => ({ ...t }));
       const activeTrip = trips.find((t: any) => t.status === 'active');
       const emptyToCollect = overrideEmptyJugs !== undefined ? overrideEmptyJugs : jugsReceived;
       const emptySmallToCollect = overrideEmptySmall !== undefined ? overrideEmptySmall : pequenosReceived;
@@ -431,10 +449,16 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
         trips.push(newTrip);
       }
 
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...lastLoc,
         trips: trips
       };
+      if (lastLoc.driver_session) {
+        updatedLocation.driver_session = {
+          ...lastLoc.driver_session,
+          trips: trips
+        };
+      }
 
       await supabase
         .from('daily_attendance')
@@ -1016,6 +1040,7 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
 
   // Obtener nombre del chofer de la sesión para filtrar pedidos
   const getLoggedInDriverName = () => {
+    if (userName) return userName;
     try {
       const saved = localStorage.getItem('qw_session');
       if (saved) {
@@ -1065,7 +1090,7 @@ export default function DeliveryRoute({ userRole }: { userRole?: string } = {}) 
   const handleConfirmAssignmentReceipt = async () => {
     setIsConfirmingReceipt(true);
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalDateString();
       const driverName = getLoggedInDriverName() || 'Repartidor';
 
       // Insert notifications for Admin and Supervisor

@@ -153,12 +153,13 @@ export default function App() {
       if (userName || currentRoleView) {
         localStorage.setItem('qw_session', JSON.stringify({
           user_id: session?.user?.id || '00000000-0000-0000-0000-000000000000',
+          employee_id: employeeDBId || undefined,
           user_name: userName || 'Empleado Demo',
           user_role: currentRoleView || userRole || 'repartidor'
         }));
       }
     } catch (_) {}
-  }, [userName, currentRoleView, userRole, session]);
+  }, [userName, currentRoleView, userRole, session, employeeDBId]);
 
   useEffect(() => {
     if (activeView && activeView !== 'lobby') {
@@ -176,15 +177,60 @@ export default function App() {
     }
   }, [currentRoleView]);
 
-  // Listener para sincronización en tiempo real de permisos de módulos de repartidor
+  // Listener para sincronización en tiempo real de permisos de módulos de repartidor (local + Supabase multidispositivo)
   useEffect(() => {
     const handlePermsChange = (e: any) => {
-      if (e.detail && Array.isArray(e.detail)) {
+      if (e.detail && Array.isArray(e.detail) && e.detail.length > 0) {
         setDriverEnabledModules(e.detail);
       }
     };
     window.addEventListener('driver-permissions-changed', handlePermsChange);
-    return () => window.removeEventListener('driver-permissions-changed', handlePermsChange);
+
+    const fetchRemoteDriverPerms = async () => {
+      try {
+        const { data } = await supabase
+          .from('notifications_log')
+          .select('message')
+          .eq('type', 'driver_permissions_config')
+          .order('created_at', { ascending: false })
+          .limit(1);
+
+        if (data && data.length > 0 && data[0].message) {
+          const parsed = JSON.parse(data[0].message);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setDriverEnabledModules(parsed);
+            try {
+              localStorage.setItem('qw_driver_enabled_modules', JSON.stringify(parsed));
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    };
+
+    fetchRemoteDriverPerms();
+
+    const permsChannel = supabase
+      .channel('driver_perms_sync_global')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications_log' }, (payload) => {
+        const row = payload.new as any;
+        if (row?.type === 'driver_permissions_config' && row?.message) {
+          try {
+            const parsed = JSON.parse(row.message);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setDriverEnabledModules(parsed);
+              try {
+                localStorage.setItem('qw_driver_enabled_modules', JSON.stringify(parsed));
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
+      })
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('driver-permissions-changed', handlePermsChange);
+      supabase.removeChannel(permsChannel);
+    };
   }, []);
 
   // Event listener for cross-component navigation (e.g. from DeliveryRoute to cash_float)
@@ -750,7 +796,10 @@ export default function App() {
       setActiveView('pos');
     } else if (itemId === 'switch_to_driver') {
       setCurrentRoleView('driver');
-      setActiveView('pos');
+      const driverStartView = driverEnabledModules.includes('route')
+        ? 'route'
+        : ((driverEnabledModules[0] as View) || 'profile');
+      setActiveView(driverStartView);
     } else if (itemId === 'switch_to_supervisor') {
       setCurrentRoleView('supervisor');
       setActiveView('supervisor_attendance');
@@ -1018,7 +1067,7 @@ export default function App() {
                  activeView === 'attendance' ? <Attendance userRole={currentRoleView} userName={userName} /> :
                  activeView === 'cash_float' ? <CashFloat userRole={currentRoleView} userName={userName} /> :
                  activeView === 'quality' ? <QualityLog userRole={currentRoleView} /> :
-                 activeView === 'route' ? <DeliveryRoute userRole={currentRoleView} /> :
+                 activeView === 'route' ? <DeliveryRoute userRole={currentRoleView} userName={userName} /> :
                  activeView === 'client_status' ? <ClientStatus userRole={currentRoleView} userName={userName} /> :
                  activeView === 'notifications' ? <Notifications userRole={currentRoleView} /> :
                  activeView === 'manual' ? <Manual role={currentRoleView} /> :

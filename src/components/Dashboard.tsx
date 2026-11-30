@@ -418,6 +418,10 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
         ? finalItems
         : `${finalItems} [Ruta: ${selectedRoute}]`;
 
+      const resolvedAssignedName = isAssigned
+        ? newOrder.assigned_to_name
+        : (newOrder.source === 'local' && !isPickup ? 'Mostrador' : null);
+
       if (editingOrder) {
         // Mode: Update/Edit existing order
         let updatedStatus = editingOrder.status;
@@ -435,14 +439,14 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
             source: newOrder.source,
             status: updatedStatus,
             assigned_to: isAssigned ? newOrder.assigned_to : null,
-            assigned_to_name: isAssigned ? newOrder.assigned_to_name : null,
+            assigned_to_name: resolvedAssignedName,
             assigned_route: selectedRoute
           })
           .eq('id', editingOrder.id);
 
         if (error) {
           // Fallback update if assigned_route column is missing
-          await supabase
+          const { error: fallbackError } = await supabase
             .from('orders')
             .update({
               customer_name: isPickup ? `🔄 [RECOGER] ${newOrder.customer_name}` : newOrder.customer_name,
@@ -452,9 +456,10 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
               source: newOrder.source,
               status: updatedStatus,
               assigned_to: isAssigned ? newOrder.assigned_to : null,
-              assigned_to_name: isAssigned ? newOrder.assigned_to_name : null
+              assigned_to_name: resolvedAssignedName
             })
             .eq('id', editingOrder.id);
+          if (fallbackError) throw fallbackError;
         }
 
         // Notifications
@@ -496,15 +501,16 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
             items: routeTaggedItems,
             total_price: isPickup ? 0.00 : (parseFloat(newOrder.total_price) || 0),
             source: newOrder.source,
+            payment_method: newOrder.source === 'local' && !isPickup ? 'cash' : undefined,
             status: isPickup ? (isAssigned ? 'pickup_assigned' : 'pickup_pending') : (newOrder.source === 'local' ? 'delivered' : (isAssigned ? 'assigned' : 'pending')),
             assigned_to: isAssigned ? newOrder.assigned_to : null,
-            assigned_to_name: isAssigned ? newOrder.assigned_to_name : null,
+            assigned_to_name: resolvedAssignedName,
             assigned_route: selectedRoute
           }]);
 
         if (error) {
-          // Fallback if assigned_route column doesn't exist
-          await supabase
+          // Fallback if optional columns (assigned_route / payment_method) don't exist
+          const { error: fallbackError } = await supabase
             .from('orders')
             .insert([{
               customer_name: isPickup ? `🔄 [RECOGER] ${newOrder.customer_name}` : newOrder.customer_name,
@@ -514,24 +520,28 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
               source: newOrder.source,
               status: isPickup ? (isAssigned ? 'pickup_assigned' : 'pickup_pending') : (newOrder.source === 'local' ? 'delivered' : (isAssigned ? 'assigned' : 'pending')),
               assigned_to: isAssigned ? newOrder.assigned_to : null,
-              assigned_to_name: isAssigned ? newOrder.assigned_to_name : null
+              assigned_to_name: resolvedAssignedName
             }]);
+          if (fallbackError) throw fallbackError;
         }
 
         // Notificación para todos los roles relevantes
         const sourceType = isPickup ? 'Pedido a Recoger' : (newOrder.source === 'local' ? 'Venta Local' : newOrder.source === 'whatsapp' ? 'WhatsApp' : 'Teléfono');
         const notificationType = isPickup ? 'order' : (newOrder.source === 'local' ? 'sale' : 'order');
+        const notifBody = isPickup
+          ? `${newOrder.customer_name} - ${pickupJugsCount} Garrafones [Tipo: Recoger/Lavado]`
+          : `${newOrder.customer_name} - ${newOrder.items}`;
         
         const notifications = [
           {
             title: isPickup ? 'Nuevo Pedido a Recoger' : `Nuevo Registro: ${sourceType}`,
-            message: `${newOrder.customer_name} - ${isPickup ? `${pickupJugsCount} Garrafones` : newOrder.items} [Tipo: Recoger/Lavado]`,
+            message: notifBody,
             type: notificationType,
             user_role: 'admin'
           },
           {
             title: isPickup ? 'Nuevo Pedido a Recoger' : `Nuevo Registro: ${sourceType}`,
-            message: `${newOrder.customer_name} - ${isPickup ? `${pickupJugsCount} Garrafones` : newOrder.items} [Tipo: Recoger/Lavado]`,
+            message: notifBody,
             type: notificationType,
             user_role: 'operator'
           }

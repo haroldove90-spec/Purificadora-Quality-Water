@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import Profile from './Profile';
-import { namesMatch, normalizeEmployeeName } from '../utils/nameHelper';
+import { namesMatch, normalizeEmployeeName, getLocalDateString } from '../utils/nameHelper';
 
 interface SupervisorDashboardProps {
   userName: string;
@@ -42,8 +42,30 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  // Helper para decodificar JSON de ubicación o sesiones
+  const parseJsonObj = (val: any) => {
+    if (!val) return {};
+    if (typeof val === 'object') return val;
+    try {
+      return JSON.parse(val) || {};
+    } catch (_) {
+      return {};
+    }
+  };
+
   useEffect(() => {
     fetchSupervisorData();
+
+    const channel = supabase
+      .channel('supervisor_attendance_realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_attendance' }, () => {
+        fetchSupervisorData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [activeTab]);
 
   const fetchSupervisorData = async () => {
@@ -54,7 +76,7 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
       const today = new Date();
       const sevenDaysAgo = new Date(today);
       sevenDaysAgo.setDate(today.getDate() - 7);
-      const startDateStr = sevenDaysAgo.toISOString().split('T')[0];
+      const startDateStr = getLocalDateString(sevenDaysAgo);
 
       const { data, error } = await supabase
         .from('daily_attendance')
@@ -83,7 +105,7 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
 
       // Encontrar registro
       const record = attendanceRecords.find(r => r.id === recordId);
-      let updatedLocation = record?.last_location ? { ...record.last_location } : {};
+      let updatedLocation = { ...parseJsonObj(record?.last_location) };
       
       // Auto-sanar en el JSONB también en caso de que la columna SQL no esté lista
       updatedLocation.supervisor_approved = true;
@@ -153,7 +175,7 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
 
       // Encontrar registro
       const record = attendanceRecords.find(r => r.id === recordId);
-      let updatedLocation = record?.last_location ? { ...record.last_location } : {};
+      let updatedLocation = { ...parseJsonObj(record?.last_location) };
       
       // Auto-sanar en el JSONB driver_session u operator_session
       if (updatedLocation.driver_session) {
@@ -226,16 +248,7 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
     }
   };
 
-  // Helper para decodificar JSON de ubicación o sesiones
-  const parseJsonObj = (val: any) => {
-    if (!val) return {};
-    if (typeof val === 'object') return val;
-    try {
-      return JSON.parse(val) || {};
-    } catch (_) {
-      return {};
-    }
-  };
+
 
   // Helper para dar formato seguro a coordenadas sin crasear si son nulas o strings
   const formatCoord = (val: any, decimals: number = 5) => {

@@ -95,6 +95,31 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
     return currentUser?.role || 'driver';
   };
 
+  const getSyncedTrips = (loc: any): any[] => {
+    const rootTrips = Array.isArray(loc?.trips) ? loc.trips : [];
+    const sessionTrips = Array.isArray(loc?.driver_session?.trips) ? loc.driver_session.trips : [];
+    if (rootTrips.length === 0) return sessionTrips;
+    if (sessionTrips.length === 0) return rootTrips;
+    const mergedMap = new Map<string, any>();
+    sessionTrips.forEach((t: any) => {
+      if (t?.id) mergedMap.set(t.id, t);
+    });
+    rootTrips.forEach((t: any) => {
+      if (t?.id) {
+        const prev = mergedMap.get(t.id);
+        if (!prev) {
+          mergedMap.set(t.id, t);
+        } else {
+          // Prefer closed status or higher activity count when reconciling
+          const prevScore = (prev.status === 'closed' ? 1000 : 0) + (Number(prev.sold_qty) || 0) + (Number(prev.borrowed_qty) || 0);
+          const rootScore = (t.status === 'closed' ? 1000 : 0) + (Number(t.sold_qty) || 0) + (Number(t.borrowed_qty) || 0);
+          mergedMap.set(t.id, rootScore >= prevScore ? t : prev);
+        }
+      }
+    });
+    return Array.from(mergedMap.values());
+  };
+
   const getResolvedDriverSession = (rawSession: any) => {
     if (!rawSession) return null;
     const loc = parseJsonFields(rawSession.last_location);
@@ -117,15 +142,22 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         }
       };
     } else {
+      const syncedTrips = getSyncedTrips(loc);
       if (loc.driver_session) {
         return {
           ...rawSession,
-          last_location: loc.driver_session
+          last_location: {
+            ...loc.driver_session,
+            trips: syncedTrips
+          }
         };
       }
       return {
         ...rawSession,
-        last_location: loc
+        last_location: {
+          ...loc,
+          trips: syncedTrips
+        }
       };
     }
   };
@@ -344,12 +376,26 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const startOfYesterday = new Date(new Date(today).getTime() - 24 * 60 * 60 * 1000).toISOString().split('T')[0] + 'T00:00:00.000Z';
       const endOfTomorrow = new Date(new Date(today).getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] + 'T23:59:59.999Z';
 
-      const { data: ordersData } = await supabase
-        .from('orders')
-        .select('*')
-        .in('status', ['delivered', 'pending_payment'])
-        .gte('created_at', startOfYesterday)
-        .lte('created_at', endOfTomorrow);
+      const [{ data: recentOrdersData }, { data: recoveredOrdersData }] = await Promise.all([
+        supabase
+          .from('orders')
+          .select('*')
+          .in('status', ['delivered', 'pending_payment'])
+          .gte('created_at', startOfYesterday)
+          .lte('created_at', endOfTomorrow),
+        supabase
+          .from('orders')
+          .select('*')
+          .eq('status', 'delivered')
+          .or('items.ilike.%PAGO GARRAFONES FIADOS%,items.ilike.%ADEUDO LIQUIDADO%,items.ilike.%ADEUDO PARCIALMENTE RECAUDADO%')
+          .order('created_at', { ascending: false })
+          .limit(200)
+      ]);
+
+      const ordersMap = new Map<string, any>();
+      (recentOrdersData || []).forEach(o => { if (o?.id) ordersMap.set(o.id, o); });
+      (recoveredOrdersData || []).forEach(o => { if (o?.id && !ordersMap.has(o.id)) ordersMap.set(o.id, o); });
+      const ordersData = Array.from(ordersMap.values());
 
       const salesSummary: Record<string, OrderItemSummary> = {};
       
@@ -368,10 +414,12 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         };
       });
 
-      const localToday = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local format
-      if (ordersData) {
+      const localToday = getLocalDateString();
+      const todayMx = new Date().toLocaleDateString('es-MX');
+      if (ordersData.length > 0) {
         ordersData.forEach(o => {
-          const itemsLower = String(o.items || '').toLowerCase();
+          const itemsStr = String(o.items || '');
+          const itemsLower = itemsStr.toLowerCase();
           const pmLower = String(o.payment_method || '').toLowerCase();
 
           // 1. Is this a recovered / paid loan?
@@ -383,28 +431,41 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
           // Match order date: either created today, OR it's a loan recovered today
           const orderUtcDate = o.created_at ? o.created_at.split('T')[0] : '';
-          const orderLocalDate = o.created_at ? new Date(o.created_at).toLocaleDateString('en-CA') : '';
+          const orderLocalDate = o.created_at ? getLocalDateString(o.created_at) : '';
           
           const paidAtUtc = o.borrowed_paid_at ? o.borrowed_paid_at.split('T')[0] : '';
-          const paidAtLocal = o.borrowed_paid_at ? new Date(o.borrowed_paid_at).toLocaleDateString('en-CA') : '';
-          const todayMx = new Date().toLocaleDateString('es-MX');
+          const paidAtLocal = o.borrowed_paid_at ? getLocalDateString(o.borrowed_paid_at) : '';
+          const updatedAtLocal = o.updated_at ? getLocalDateString(o.updated_at) : '';
           const isRecoveredToday = isRecoveredLoan && (
             paidAtUtc === today || 
             paidAtLocal === localToday || 
-            itemsLower.includes(todayMx)
+            itemsLower.includes(todayMx.toLowerCase()) ||
+            itemsLower.includes(localToday) ||
+            (!o.borrowed_paid_at && updatedAtLocal === localToday)
           );
 
-          const isTodayOrder = (orderUtcDate === today) || (orderLocalDate === localToday) || isRecoveredToday;
+          const isTodayOrder = (orderLocalDate === localToday) || (orderUtcDate === today && !orderLocalDate) || isRecoveredToday;
           
           if (!isTodayOrder) {
             return; // skip if it's from another day and not recovered today
           }
 
           let targetName = o.assigned_to_name;
+          // Fallback tag extraction when assigned_to_name column was omitted by safeInsertOrder
+          if (!targetName) {
+            const assignedTagMatch = itemsStr.match(/\[(?:assigned_to_name|repartidor):\s*([^\]]+)\]/i);
+            if (assignedTagMatch && assignedTagMatch[1]) {
+              targetName = assignedTagMatch[1].trim();
+            }
+          }
           // If recovered today, check if a specific driver collected it
-          const cobradoMatch = String(o.items || '').match(/\[COBRADO POR:\s*([^\]]+)\]/i);
+          const cobradoMatch = itemsStr.match(/\[COBRADO POR:\s*([^\]]+)\]/i);
           if (cobradoMatch && cobradoMatch[1] && isRecoveredToday) {
             targetName = cobradoMatch[1].trim();
+          }
+          // Default counter/local sales without driver to Mostrador
+          if (!targetName && (o.source === 'local' || o.source === 'pos')) {
+            targetName = 'Mostrador';
           }
 
           if (!targetName) return;
@@ -424,52 +485,68 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             };
           }
 
-            // 2. Is this a loan / credit that has NOT been collected yet?
-            const isFalseBorrowed = itemsLower.includes('[is_borrowed: false]') && 
-                                    !itemsLower.includes('prestado') && 
-                                    !itemsLower.includes('fiado') && 
-                                    !itemsLower.includes('(se debe)');
+          // 2. Is this a loan / credit that has NOT been collected yet?
+          const isFalseBorrowed = itemsLower.includes('[is_borrowed: false]') && 
+                                  !itemsLower.includes('prestado') && 
+                                  !itemsLower.includes('fiado') && 
+                                  !itemsLower.includes('(se debe)');
 
-            const isLoan = !isFalseBorrowed && (
-              o.is_borrowed === true ||
-              (o.status === 'pending_payment' && !isRecoveredLoan) ||
-              pmLower.includes('prestado') ||
-              pmLower.includes('fiado') ||
-              pmLower.includes('borrowed') ||
-              pmLower.includes('crédito') ||
-              pmLower.includes('credito') ||
-              itemsLower.includes('garrafones prestados') ||
-              itemsLower.includes('(se debe)') ||
-              itemsLower.includes('[saldo pendiente]') ||
-              itemsLower.includes('[is_borrowed: true]')
-            );
+          const isLoan = !isRecoveredLoan && !isFalseBorrowed && (
+            o.is_borrowed === true ||
+            o.status === 'pending_payment' ||
+            pmLower.includes('prestado') ||
+            pmLower.includes('fiado') ||
+            pmLower.includes('borrowed') ||
+            pmLower.includes('crédito') ||
+            pmLower.includes('credito') ||
+            itemsLower.includes('garrafones prestados') ||
+            itemsLower.includes('(se debe)') ||
+            itemsLower.includes('[saldo pendiente]') ||
+            itemsLower.includes('[is_borrowed: true]')
+          );
 
-            // 3. Is this a transfer?
-            const isTransfer = 
-              pmLower === 'transfer' || 
-              pmLower === 'transferencia' ||
-              itemsLower.includes('[método de pago: transfer]') || 
-              itemsLower.includes('[método de pago: transferencia]') || 
-              itemsLower.includes('[payment_method: transfer') ||
-              itemsLower.includes('transferencia');
+          // 3. Is this a non-cash digital payment (transfer or card)?
+          const isTransfer = 
+            pmLower === 'transfer' || 
+            pmLower === 'transferencia' ||
+            itemsLower.includes('[método de pago: transfer]') || 
+            itemsLower.includes('[método de pago: transferencia]') || 
+            itemsLower.includes('[payment_method: transfer') ||
+            itemsLower.includes('(transferencia)') ||
+            itemsLower.includes('transferencia');
 
-            if (isLoan) {
-              // Strict rule: Loans MUST NOT be added to cash sales!
-              salesSummary[name].loansTotal += Number(o.total_price || 0);
-              salesSummary[name].loansCount += 1;
-            } else if (isRecoveredLoan) {
-              // Recovered loans are tracked in their own category so they don't corrupt cash sales
-              salesSummary[name].recoveredLoansTotal += Number(o.total_price || 0);
-              salesSummary[name].recoveredLoansCount += 1;
-            } else if (isTransfer) {
-              // Transfers go directly to bank account, not to driver cash
+          const isCard =
+            pmLower === 'card' ||
+            pmLower === 'tarjeta' ||
+            itemsLower.includes('[método de pago: tarjeta]') ||
+            itemsLower.includes('[payment_method: card');
+
+          if (isRecoveredLoan) {
+            if (!isRecoveredToday) {
+              return; // Loan created today and recovered another day, or already handled
+            }
+            if (isTransfer || isCard) {
+              // Loan recovered via bank transfer/card does not add physical cash to driver hand
               salesSummary[name].transferTotal += Number(o.total_price || 0);
               salesSummary[name].transferOrdersCount += 1;
             } else {
-              // Genuine cash sales
-              salesSummary[name].salesTotal += Number(o.total_price || 0);
-              salesSummary[name].ordersCount += 1;
+              // Cash recovered loans are tracked in their own category and added to cash to deliver
+              salesSummary[name].recoveredLoansTotal += Number(o.total_price || 0);
+              salesSummary[name].recoveredLoansCount += 1;
             }
+          } else if (isLoan) {
+            // Strict rule: Unpaid loans MUST NOT be added to cash sales!
+            salesSummary[name].loansTotal += Number(o.total_price || 0);
+            salesSummary[name].loansCount += 1;
+          } else if (isTransfer || isCard) {
+            // Transfers and card payments go directly to bank account, not to driver cash
+            salesSummary[name].transferTotal += Number(o.total_price || 0);
+            salesSummary[name].transferOrdersCount += 1;
+          } else {
+            // Genuine cash sales
+            salesSummary[name].salesTotal += Number(o.total_price || 0);
+            salesSummary[name].ordersCount += 1;
+          }
         });
       }
       setTodaySales(salesSummary);
@@ -539,19 +616,23 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const timestamp = new Date().toISOString();
       let updatedLocation = { ...existingLocation };
 
+      const syncedTrips = getSyncedTrips(existingLocation);
       if (activeRoleOnRecord === 'operator') {
         updatedLocation.operator_session = {
+          ...(existingLocation.operator_session || {}),
           cash_float: amount,
           cash_closed: false,
           cash_assigned_at: timestamp
         };
       } else {
         updatedLocation.driver_session = {
+          ...(existingLocation.driver_session || {}),
           cash_float: amount,
           cash_closed: false,
           cash_assigned_at: timestamp,
-          trips: existingLocation.driver_session?.trips || existingLocation.trips || []
+          trips: syncedTrips
         };
+        updatedLocation.trips = syncedTrips;
       }
 
       // Keep root keys updated for backwards compatibility
@@ -564,7 +645,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         .upsert(
           {
             ...(existing || {}),
-            user_name: employeeName,
+            user_name: existing?.user_name || employeeName,
             work_date: today,
             user_role: targetUserRole,
             last_location: updatedLocation
@@ -685,6 +766,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const activeRoleOnRecord = (existing as any)?.user_role || targetUserRole; // 'driver' or 'operator'
       const timestamp = new Date().toISOString();
 
+      const syncedTrips = getSyncedTrips(existingLocation);
       const sessionCloseData = {
         cash_float: cleanFloatAmount,
         cash_closed: true,
@@ -700,7 +782,10 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         cash_total_to_deliver: totalToDeliver,
         closed_by_role: currentUser.role,
         closed_by_name: currentUser.name,
-        trips: activeRoleOnRecord === 'operator' ? (existingLocation.operator_session?.trips || []) : (existingLocation.driver_session?.trips || existingLocation.trips || [])
+        cash_approved: false,
+        cash_approved_at: null,
+        cash_approved_by: null,
+        trips: activeRoleOnRecord === 'operator' ? (existingLocation.operator_session?.trips || []) : syncedTrips
       };
 
       let updatedLocation = { ...existingLocation };
@@ -708,6 +793,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         updatedLocation.operator_session = sessionCloseData;
       } else {
         updatedLocation.driver_session = sessionCloseData;
+        updatedLocation.trips = syncedTrips;
       }
 
       // Also copy to root for backwards compatibility and easy admin overview
@@ -734,7 +820,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       // Also set check_out timestamp if closing cash itself is treated as check_out
       const fieldsToUpdate: any = {
         ...(existing || {}),
-        user_name: employeeName,
+        user_name: existing?.user_name || employeeName,
         work_date: today,
         user_role: targetUserRole,
         last_location: updatedLocation,
@@ -754,7 +840,6 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
       if (error) {
         if (error.message && (error.message.includes('supervisor_cash_approved') || error.message.includes('column'))) {
-          // Fallback if column does not exist yet (although we modified supabase_schema.sql, we should ensure absolute safety)
           const { supervisor_cash_approved, supervisor_cash_approved_at, supervisor_cash_approved_by, ...tempFields } = fieldsToUpdate;
           let retryResult = await supabase
             .from('daily_attendance')
@@ -765,7 +850,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
       if (error) {
         if (error.message && (error.message.includes('user_role') || error.message.includes('column'))) {
-          const { user_role, ...cleanFields } = fieldsToUpdate;
+          const { user_role, supervisor_cash_approved, supervisor_cash_approved_at, supervisor_cash_approved_by, ...cleanFields } = fieldsToUpdate;
           const retryResult = await supabase
             .from('daily_attendance')
             .upsert(cleanFields, { onConflict: 'user_name, work_date' });
@@ -840,29 +925,59 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
       for (const att of attData) {
         const lastLoc = parseJsonFields(att.last_location);
-        const floatAmount = lastLoc.cash_float !== undefined ? Number(lastLoc.cash_float) : null;
-        const isClosed = !lastLoc.cash_closed;
+        const sessionObj = lastLoc.driver_session || lastLoc.operator_session || lastLoc;
+        const floatAmount = sessionObj.cash_float !== undefined
+          ? Number(sessionObj.cash_float)
+          : (lastLoc.cash_float !== undefined ? Number(lastLoc.cash_float) : null);
+        const isClosed = Boolean(
+          lastLoc.cash_closed === true ||
+          lastLoc.driver_session?.cash_closed === true ||
+          lastLoc.operator_session?.cash_closed === true
+        );
 
         // Skip if already closed, or if they don't even have a cash float assigned (meaning session was never opened)
         if (isClosed || floatAmount === null) {
           continue;
         }
 
-        // Calculate sales total for this specific employee
+        // Calculate sales total for this specific employee (including cash recovered loans)
         const sales = getDriverSalesObj(att.user_name);
-        const totalToDeliver = floatAmount + sales.salesTotal;
+        const totalToDeliver = floatAmount + sales.salesTotal + sales.recoveredLoansTotal;
+        const closedAt = new Date().toISOString();
+        const syncedTrips = getSyncedTrips(lastLoc);
 
-        const updatedLocation = {
-          ...lastLoc,
+        const globalCloseFields = {
           cash_float: floatAmount,
           cash_closed: true,
-          cash_closed_at: new Date().toISOString(),
+          cash_closed_at: closedAt,
           cash_sales_total: sales.salesTotal,
+          cash_recovered_loans: sales.recoveredLoansTotal,
+          cash_loans_delivered: sales.loansTotal,
+          cash_transfer_total: sales.transferTotal,
+          cash_transfer_orders_count: sales.transferOrdersCount,
           cash_orders_count: sales.ordersCount,
           cash_total_to_deliver: totalToDeliver,
           closed_by_role: currentUser.role,
-          closed_by_name: currentUser.name
+          closed_by_name: currentUser.name,
+          trips: syncedTrips
         };
+
+        const updatedLocation: any = {
+          ...lastLoc,
+          ...globalCloseFields
+        };
+        if (lastLoc.driver_session || att.user_role !== 'operator') {
+          updatedLocation.driver_session = {
+            ...(lastLoc.driver_session || {}),
+            ...globalCloseFields
+          };
+        }
+        if (lastLoc.operator_session || att.user_role === 'operator') {
+          updatedLocation.operator_session = {
+            ...(lastLoc.operator_session || {}),
+            ...globalCloseFields
+          };
+        }
 
         const fieldsToUpdate: any = {
           ...att,
@@ -1055,12 +1170,29 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const existing = (todayAtt || []).find(a => namesMatch(a.user_name, employeeName));
 
       const existingLocation = parseJsonFields(existing?.last_location);
-      const updatedLocation = {
+      const reopenedAt = new Date().toISOString();
+      const updatedLocation: any = {
         ...existingLocation,
         cash_closed: false,
-        cash_reopened_at: new Date().toISOString(),
+        cash_reopened_at: reopenedAt,
         cash_reopened_by: currentUser.name
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          cash_closed: false,
+          cash_reopened_at: reopenedAt,
+          cash_reopened_by: currentUser.name
+        };
+      }
+      if (existingLocation.operator_session) {
+        updatedLocation.operator_session = {
+          ...existingLocation.operator_session,
+          cash_closed: false,
+          cash_reopened_at: reopenedAt,
+          cash_reopened_by: currentUser.name
+        };
+      }
 
       const targetEmp = employees.find(e => namesMatch(e.name, employeeName));
       let targetUserRole = targetEmp?.role || 'driver';
@@ -1079,7 +1211,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         .from('daily_attendance')
         .upsert({
           ...(existing || {}),
-          user_name: employeeName,
+          user_name: existing?.user_name || employeeName,
           work_date: today,
           user_role: targetUserRole,
           last_location: updatedLocation
@@ -1091,7 +1223,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             .from('daily_attendance')
             .upsert({
               ...(existing || {}),
-              user_name: employeeName,
+              user_name: existing?.user_name || employeeName,
               work_date: today,
               last_location: updatedLocation
             }, { onConflict: 'user_name, work_date' });
@@ -1131,7 +1263,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         if (hasAttendance) {
           console.log(`Preserving attendance, only clearing cash float fields for ${employeeName}`);
           const lastLocObj = parseJsonFields(existing.last_location);
-          const updatedLocation = { ...lastLocObj };
+          const updatedLocation: any = { ...lastLocObj };
           delete updatedLocation.cash_float;
           delete updatedLocation.cash_closed;
           delete updatedLocation.cash_closed_at;
@@ -1140,6 +1272,30 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
           delete updatedLocation.cash_total_to_deliver;
           delete updatedLocation.closed_by_role;
           delete updatedLocation.closed_by_name;
+          if (updatedLocation.driver_session) {
+            const ds = { ...updatedLocation.driver_session };
+            delete ds.cash_float;
+            delete ds.cash_closed;
+            delete ds.cash_closed_at;
+            delete ds.cash_sales_total;
+            delete ds.cash_orders_count;
+            delete ds.cash_total_to_deliver;
+            delete ds.closed_by_role;
+            delete ds.closed_by_name;
+            updatedLocation.driver_session = ds;
+          }
+          if (updatedLocation.operator_session) {
+            const os = { ...updatedLocation.operator_session };
+            delete os.cash_float;
+            delete os.cash_closed;
+            delete os.cash_closed_at;
+            delete os.cash_sales_total;
+            delete os.cash_orders_count;
+            delete os.cash_total_to_deliver;
+            delete os.closed_by_role;
+            delete os.closed_by_name;
+            updatedLocation.operator_session = os;
+          }
 
           const { error: updateError } = await supabase
             .from('daily_attendance')
@@ -1229,15 +1385,42 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       }
 
       const lastLocObj = parseJsonFields(existing.last_location);
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...lastLocObj,
         cash_closed: false,
         cash_closed_at: null,
         cash_closed_by_name: null,
-        cash_closed_by_role: null
+        cash_closed_by_role: null,
+        cash_approved: false,
+        cash_approved_at: null,
+        cash_approved_by: null
       };
+      if (lastLocObj.driver_session) {
+        updatedLocation.driver_session = {
+          ...lastLocObj.driver_session,
+          cash_closed: false,
+          cash_closed_at: null,
+          cash_closed_by_name: null,
+          cash_closed_by_role: null,
+          cash_approved: false,
+          cash_approved_at: null,
+          cash_approved_by: null
+        };
+      }
+      if (lastLocObj.operator_session) {
+        updatedLocation.operator_session = {
+          ...lastLocObj.operator_session,
+          cash_closed: false,
+          cash_closed_at: null,
+          cash_closed_by_name: null,
+          cash_closed_by_role: null,
+          cash_approved: false,
+          cash_approved_at: null,
+          cash_approved_by: null
+        };
+      }
 
-      const { error: updateError } = await supabase
+      let { error: updateError } = await supabase
         .from('daily_attendance')
         .update({
           check_out: null,
@@ -1247,6 +1430,17 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
           supervisor_cash_approved_by: null
         })
         .eq('id', existing.id);
+
+      if (updateError && (updateError.message?.includes('supervisor_cash_approved') || updateError.message?.includes('column'))) {
+        const retryRes = await supabase
+          .from('daily_attendance')
+          .update({
+            check_out: null,
+            last_location: updatedLocation
+          })
+          .eq('id', existing.id);
+        updateError = retryRes.error;
+      }
 
       if (updateError) throw updateError;
 
@@ -1301,7 +1495,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const existing = (todayAtt || []).find(a => namesMatch(a.user_name, employeeName));
       const existingLocation = parseJsonFields(existing?.last_location);
       
-      const trips = existingLocation.trips || [];
+      const trips = getSyncedTrips(existingLocation);
       let updatedTrips = [...trips];
       const activeTripIndex = updatedTrips.findIndex((t: any) => t.status === 'active');
       
@@ -1345,10 +1539,17 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         loaded_at: new Date().toISOString()
       };
 
-      const updatedLocation = {
+      const finalTrips = [...updatedTrips, newTrip];
+      const updatedLocation: any = {
         ...existingLocation,
-        trips: [...updatedTrips, newTrip]
+        trips: finalTrips
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          trips: finalTrips
+        };
+      }
 
       const targetEmp = employees.find(e => namesMatch(e.name, employeeName));
       let targetUserRole = targetEmp?.role || 'driver';
@@ -1361,15 +1562,27 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         targetUserRole = 'driver';
       }
 
-      const { error } = await supabase
+      let { error } = await supabase
         .from('daily_attendance')
         .upsert({
           ...(existing || {}),
-          user_name: employeeName,
+          user_name: existing?.user_name || employeeName,
           work_date: today,
           user_role: targetUserRole,
           last_location: updatedLocation
         }, { onConflict: 'user_name, work_date' });
+
+      if (error && (error.message?.includes('user_role') || error.message?.includes('column'))) {
+        const retryRes = await supabase
+          .from('daily_attendance')
+          .upsert({
+            ...(existing || {}),
+            user_name: existing?.user_name || employeeName,
+            work_date: today,
+            last_location: updatedLocation
+          }, { onConflict: 'user_name, work_date' });
+        error = retryRes.error;
+      }
 
       if (error) throw error;
       
@@ -1423,7 +1636,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       if (!existing) throw new Error('No se encontró el registro de turno de hoy');
 
       const existingLocation = parseJsonFields(existing?.last_location);
-      const trips = existingLocation.trips || [];
+      const trips = getSyncedTrips(existingLocation);
       
       const updatedTrips = trips.map((t: any) => {
         if (t.id === tripId) {
@@ -1444,10 +1657,16 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         return t;
       });
 
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...existingLocation,
         trips: updatedTrips
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          trips: updatedTrips
+        };
+      }
 
       const { error } = await supabase
         .from('daily_attendance')
@@ -1482,13 +1701,19 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       if (!existing) throw new Error('No se encontró el registro');
 
       const existingLocation = parseJsonFields(existing?.last_location);
-      const trips = existingLocation.trips || [];
+      const trips = getSyncedTrips(existingLocation);
       const updatedTrips = trips.filter((t: any) => t.id !== tripId);
 
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...existingLocation,
         trips: updatedTrips
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          trips: updatedTrips
+        };
+      }
 
       const { error } = await supabase
         .from('daily_attendance')
@@ -1521,13 +1746,16 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
     try {
       // 1. Fetch all selected attendance records in a single query
-      const { data: existingRecords, error: fetchError } = await supabase
+      const { data: todayRecords, error: fetchError } = await supabase
         .from('daily_attendance')
         .select('*')
-        .in('user_name', selectedEmployees)
         .eq('work_date', today);
 
       if (fetchError) throw fetchError;
+
+      const existingRecords = (todayRecords || []).filter(r =>
+        selectedEmployees.some(sel => namesMatch(r.user_name, sel))
+      );
 
       let countProcessed = 0;
 
@@ -1537,7 +1765,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
           if (hasAttendance) {
             console.log(`Preserving attendance during bulk reset, clearing only cash float for ${r.user_name}`);
             const lastLocObj = parseJsonFields(r.last_location);
-            const updatedLocation = { ...lastLocObj };
+            const updatedLocation: any = { ...lastLocObj };
             delete updatedLocation.cash_float;
             delete updatedLocation.cash_closed;
             delete updatedLocation.cash_closed_at;
@@ -1546,6 +1774,30 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             delete updatedLocation.cash_total_to_deliver;
             delete updatedLocation.closed_by_role;
             delete updatedLocation.closed_by_name;
+            if (updatedLocation.driver_session) {
+              const ds = { ...updatedLocation.driver_session };
+              delete ds.cash_float;
+              delete ds.cash_closed;
+              delete ds.cash_closed_at;
+              delete ds.cash_sales_total;
+              delete ds.cash_orders_count;
+              delete ds.cash_total_to_deliver;
+              delete ds.closed_by_role;
+              delete ds.closed_by_name;
+              updatedLocation.driver_session = ds;
+            }
+            if (updatedLocation.operator_session) {
+              const os = { ...updatedLocation.operator_session };
+              delete os.cash_float;
+              delete os.cash_closed;
+              delete os.cash_closed_at;
+              delete os.cash_sales_total;
+              delete os.cash_orders_count;
+              delete os.cash_total_to_deliver;
+              delete os.closed_by_role;
+              delete os.closed_by_name;
+              updatedLocation.operator_session = os;
+            }
 
             const { error: updateError } = await supabase
               .from('daily_attendance')
@@ -1614,7 +1866,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
           if (hasAttendance) {
             console.log(`Preserving attendance during reset all, clearing only cash float for ${r.user_name}`);
             const lastLocObj = parseJsonFields(r.last_location);
-            const updatedLocation = { ...lastLocObj };
+            const updatedLocation: any = { ...lastLocObj };
             delete updatedLocation.cash_float;
             delete updatedLocation.cash_closed;
             delete updatedLocation.cash_closed_at;
@@ -1623,6 +1875,30 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             delete updatedLocation.cash_total_to_deliver;
             delete updatedLocation.closed_by_role;
             delete updatedLocation.closed_by_name;
+            if (updatedLocation.driver_session) {
+              const ds = { ...updatedLocation.driver_session };
+              delete ds.cash_float;
+              delete ds.cash_closed;
+              delete ds.cash_closed_at;
+              delete ds.cash_sales_total;
+              delete ds.cash_orders_count;
+              delete ds.cash_total_to_deliver;
+              delete ds.closed_by_role;
+              delete ds.closed_by_name;
+              updatedLocation.driver_session = ds;
+            }
+            if (updatedLocation.operator_session) {
+              const os = { ...updatedLocation.operator_session };
+              delete os.cash_float;
+              delete os.cash_closed;
+              delete os.cash_closed_at;
+              delete os.cash_sales_total;
+              delete os.cash_orders_count;
+              delete os.cash_total_to_deliver;
+              delete os.closed_by_role;
+              delete os.closed_by_name;
+              updatedLocation.operator_session = os;
+            }
 
             const { error: updateError } = await supabase
               .from('daily_attendance')

@@ -40,7 +40,7 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
-import { namesMatch, normalizeEmployeeName } from '../utils/nameHelper';
+import { namesMatch, normalizeEmployeeName, getLocalDateString } from '../utils/nameHelper';
 
 interface Order {
   id: string;
@@ -80,11 +80,11 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
     } else {
       d.setDate(d.getDate() - 30); // Default 30 days ago
     }
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
 
   const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
+    return getLocalDateString();
   });
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -96,6 +96,17 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
 
   useEffect(() => {
     fetchInitialData();
+
+    const channel = supabase
+      .channel('sales_history_orders_realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        fetchInitialData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const fetchInitialData = async () => {
@@ -198,8 +209,8 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
       if (!matchName) return false;
 
       // Filter by date range
-      const orderDate = o.created_at.split('T')[0];
-      if (orderDate < startDate || orderDate > endDate) return false;
+      const orderDate = getLocalDateString(o.created_at);
+      if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
 
       // Filter by status
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
@@ -221,8 +232,8 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
   const getFilteredGlobalOrders = () => {
     return orders.filter(o => {
       // Filter by date range
-      const orderDate = o.created_at.split('T')[0];
-      if (orderDate < startDate || orderDate > endDate) return false;
+      const orderDate = getLocalDateString(o.created_at);
+      if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
 
       // Filter by status
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
@@ -297,8 +308,8 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
     if (metricsTab === 'daily') {
       const groups: { [key: string]: number } = {};
       selectedOrders.forEach(o => {
-        const day = o.created_at.split('T')[0];
-        groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);
+        const day = getLocalDateString(o.created_at);
+        if (day) groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);
       });
       return Object.entries(groups)
         .map(([date, total]) => ({ name: date, total }))
@@ -310,7 +321,7 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
         const d = new Date(o.created_at);
         const day = d.getDay();
         const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-        const monday = new Date(d.setDate(diff)).toISOString().split('T')[0];
+        const monday = getLocalDateString(new Date(d.setDate(diff)));
         groups[monday] = (groups[monday] || 0) + (Number(o.total_price) || 0);
       });
       return Object.entries(groups)

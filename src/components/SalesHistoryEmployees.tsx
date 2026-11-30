@@ -39,7 +39,7 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
-import { namesMatch } from '../utils/nameHelper';
+import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 import { getOrderRoute } from '../utils/routeHelper';
 import { getGarrafonesCount } from '../utils/garrafonHelper';
 
@@ -88,10 +88,10 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
     } else {
       d.setDate(d.getDate() - 30); // Default 30 days ago for admin/supervisor
     }
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
   const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
+    return getLocalDateString();
   });
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -120,6 +120,17 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
 
   useEffect(() => {
     fetchInitialData();
+
+    const channel = supabase
+      .channel('sales_history_employees_realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        fetchInitialData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const fetchInitialData = async () => {
@@ -239,7 +250,7 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
     // 2 days limit constraint for driver role
     const twoDaysAgo = new Date();
     twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    const twoDaysAgoStr = twoDaysAgo.toISOString().split('T')[0];
+    const twoDaysAgoStr = getLocalDateString(twoDaysAgo);
 
     return orders.filter(o => {
       // Filter by employee
@@ -265,7 +276,7 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
       }
 
       // Filter by date range
-      const orderDate = o.created_at?.split('T')[0];
+      const orderDate = getLocalDateString(o.created_at);
 
       // Enforce last 2 days max limit for drivers
       if (isDriver) {

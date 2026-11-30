@@ -34,7 +34,7 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
-import { namesMatch } from '../utils/nameHelper';
+import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 
 interface Order {
   id: string;
@@ -68,10 +68,10 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30); // Default 30 days ago
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
   const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
+    return getLocalDateString();
   });
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<string>('all');
@@ -79,6 +79,17 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
 
   useEffect(() => {
     fetchInitialData();
+
+    const channel = supabase
+      .channel('sales_history_customers_realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        fetchInitialData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const fetchInitialData = async () => {
@@ -225,7 +236,7 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
       }
 
       // Filter by date range
-      const orderDate = o.created_at?.split('T')[0];
+      const orderDate = getLocalDateString(o.created_at);
       if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
 
       // Filter by status
@@ -299,7 +310,7 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
   const getTemporalData = () => {
     const groups: { [key: string]: number } = {};
     selectedOrders.forEach(o => {
-      const day = o.created_at?.split('T')[0];
+      const day = getLocalDateString(o.created_at);
       if (day) {
         groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);
       }

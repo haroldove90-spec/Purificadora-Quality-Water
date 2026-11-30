@@ -327,7 +327,10 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       }
 
       const origLocation = parseJsonObj(originalAttendance.last_location);
-      const origTrips = origLocation.trips || [];
+      const origSourceTrips = (Array.isArray(origLocation.trips) && origLocation.trips.length > 0)
+        ? origLocation.trips
+        : (Array.isArray(origLocation.driver_session?.trips) ? origLocation.driver_session.trips : []);
+      const origTrips = origSourceTrips.map((t: any) => ({ ...t }));
       const origTripIndex = origTrips.findIndex((t: any) => t.id === editingTrip.id);
 
       if (origTripIndex === -1) {
@@ -336,7 +339,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       }
 
       // Check if driver was changed
-      const isDriverChanged = editTripDriver.toLowerCase().trim() !== editingTrip.driverName.toLowerCase().trim();
+      const isDriverChanged = !namesMatch(editTripDriver, editingTrip.driverName);
 
       // Create updated trip object
       const updatedTrip = {
@@ -354,10 +357,16 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       if (!isDriverChanged) {
         // Just update in the same record
         origTrips[origTripIndex] = updatedTrip;
-        const updatedLocation = {
+        const updatedLocation: any = {
           ...origLocation,
           trips: origTrips
         };
+        if (origLocation.driver_session) {
+          updatedLocation.driver_session = {
+            ...origLocation.driver_session,
+            trips: origTrips
+          };
+        }
 
         const { error: saveErr } = await supabase
           .from('daily_attendance')
@@ -369,10 +378,16 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         // Moving trip to another driver
         // A. Remove trip from original driver
         origTrips.splice(origTripIndex, 1);
-        const updatedOrigLocation = {
+        const updatedOrigLocation: any = {
           ...origLocation,
           trips: origTrips
         };
+        if (origLocation.driver_session) {
+          updatedOrigLocation.driver_session = {
+            ...origLocation.driver_session,
+            trips: origTrips
+          };
+        }
 
         const { error: saveOrigErr } = await supabase
           .from('daily_attendance')
@@ -382,18 +397,17 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         if (saveOrigErr) throw saveOrigErr;
 
         // B. Fetch or create target driver's attendance record
-        const targetAttendance = (origAttData || []).find(a => {
-          const n1 = a.user_name.toLowerCase().trim();
-          const n2 = editTripDriver.toLowerCase().trim();
-          return n1 === n2 || n1.includes(n2) || n2.includes(n1);
-        });
+        const targetAttendance = (origAttData || []).find(a => namesMatch(a.user_name, editTripDriver));
 
         let targetLocation: any = {};
         let targetTrips: any[] = [];
 
         if (targetAttendance) {
           targetLocation = parseJsonObj(targetAttendance.last_location);
-          targetTrips = targetLocation.trips || [];
+          const srcTargetTrips = (Array.isArray(targetLocation.trips) && targetLocation.trips.length > 0)
+            ? targetLocation.trips
+            : (Array.isArray(targetLocation.driver_session?.trips) ? targetLocation.driver_session.trips : []);
+          targetTrips = srcTargetTrips.map((t: any) => ({ ...t }));
         }
 
         // Adjust trip number for target driver
@@ -403,21 +417,40 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         };
 
         targetTrips.push(targetTripWithNewNumber);
-        const updatedTargetLocation = {
+        const updatedTargetLocation: any = {
           ...targetLocation,
           trips: targetTrips
         };
+        if (targetLocation.driver_session) {
+          updatedTargetLocation.driver_session = {
+            ...targetLocation.driver_session,
+            trips: targetTrips
+          };
+        }
 
-        const { error: saveTargetErr } = await supabase
+        let { error: saveTargetErr } = await supabase
           .from('daily_attendance')
           .upsert({
             ...(targetAttendance || {}),
-            user_name: editTripDriver,
+            user_name: targetAttendance?.user_name || editTripDriver,
             work_date: todayStr,
             user_role: 'driver',
             last_location: updatedTargetLocation,
             check_in: targetAttendance?.check_in || new Date().toISOString()
           }, { onConflict: 'user_name, work_date' });
+
+        if (saveTargetErr && (saveTargetErr.message?.includes('user_role') || saveTargetErr.message?.includes('column'))) {
+          const retryRes = await supabase
+            .from('daily_attendance')
+            .upsert({
+              ...(targetAttendance || {}),
+              user_name: targetAttendance?.user_name || editTripDriver,
+              work_date: todayStr,
+              last_location: updatedTargetLocation,
+              check_in: targetAttendance?.check_in || new Date().toISOString()
+            }, { onConflict: 'user_name, work_date' });
+          saveTargetErr = retryRes.error;
+        }
 
         if (saveTargetErr) throw saveTargetErr;
       }
@@ -972,18 +1005,14 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
     },
     routeParam?: string
   ) => {
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = getLocalDateString();
     try {
       const { data: todayAtt } = await supabase
         .from('daily_attendance')
         .select('*')
         .eq('work_date', today);
 
-      const existing = (todayAtt || []).find(a => {
-        const n1 = a.user_name.toLowerCase().trim();
-        const n2 = employeeName.toLowerCase().trim();
-        return n1 === n2 || n1.includes(n2) || n2.includes(n1);
-      });
+      const existing = (todayAtt || []).find(a => namesMatch(a.user_name, employeeName));
       
       let existingLocation: any = {};
       if (existing) {
@@ -998,7 +1027,9 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         }
       }
 
-      const trips = existingLocation.trips || [];
+      const trips = (Array.isArray(existingLocation.trips) && existingLocation.trips.length > 0)
+        ? existingLocation.trips
+        : (Array.isArray(existingLocation.driver_session?.trips) ? existingLocation.driver_session.trips : []);
       let updatedTrips = [...trips];
       const activeTripIndex = updatedTrips.findIndex((t: any) => t.status === 'active');
       
@@ -1043,21 +1074,41 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         assigned_route: routeParam || dispatchRoute || '1.- Santa Cruz'
       };
 
-      const updatedLocation = {
+      const finalTrips = [...updatedTrips, newTrip];
+      const updatedLocation: any = {
         ...existingLocation,
-        trips: [...updatedTrips, newTrip]
+        trips: finalTrips
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          trips: finalTrips
+        };
+      }
 
-      const { error } = await supabase
+      let { error } = await supabase
         .from('daily_attendance')
         .upsert({
           ...(existing || {}),
-          user_name: employeeName,
+          user_name: existing?.user_name || employeeName,
           work_date: today,
           user_role: 'driver',
           last_location: updatedLocation,
           check_in: existing?.check_in || new Date().toISOString()
         }, { onConflict: 'user_name, work_date' });
+
+      if (error && (error.message?.includes('user_role') || error.message?.includes('column'))) {
+        const retryRes = await supabase
+          .from('daily_attendance')
+          .upsert({
+            ...(existing || {}),
+            user_name: existing?.user_name || employeeName,
+            work_date: today,
+            last_location: updatedLocation,
+            check_in: existing?.check_in || new Date().toISOString()
+          }, { onConflict: 'user_name, work_date' });
+        error = retryRes.error;
+      }
 
       if (error) throw error;
       
@@ -1159,7 +1210,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         filename = 'Reporte_Ventas_Por_Empleado';
         columns = ['Nombre', 'Rol / Puesto', 'Total Pedidos', 'Monto Total Ventas'];
         data = employeesList.map(e => {
-          const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, e.name));
+          const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, e.name) && !isUnpaidLoan(s));
           const totalAmount = empSales.reduce((sum, s) => sum + Number(s.total_price || 0), 0);
           return [
             e.name,
@@ -1179,10 +1230,21 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
           ['Pedidos Registrados', 'Número de transacciones procesadas hoy', String(plantStats.totalCount)]
         ];
       } else {
-        // Fallback for Metrics
+        // Real operational metrics aggregated by local date from Supabase orders
         filename = 'Metricas_Operativas';
-        columns = ['Dia', 'Ventas', 'Pedidos'];
-        data = SALES_DATA.map(d => [d.day, `$${d.sales}`, d.orders]);
+        columns = ['Fecha', 'Ventas Reales', 'Pedidos'];
+        const dailyTotals: Record<string, { sales: number; orders: number }> = {};
+        getScopedSalesList()
+          .filter(s => !isUnpaidLoan(s))
+          .forEach(s => {
+            const dayKey = getLocalDateString(s.created_at) || 'Sin fecha';
+            if (!dailyTotals[dayKey]) dailyTotals[dayKey] = { sales: 0, orders: 0 };
+            dailyTotals[dayKey].sales += Number(s.total_price || 0);
+            dailyTotals[dayKey].orders += 1;
+          });
+        data = Object.entries(dailyTotals)
+          .sort((a, b) => b[0].localeCompare(a[0]))
+          .map(([day, stats]) => [day, `$${stats.sales.toFixed(2)}`, String(stats.orders)]);
       }
 
       exportToPDF({
@@ -1232,7 +1294,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         filename = 'Reporte_Ventas_Por_Empleado';
         columns = ['Nombre', 'Rol / Puesto', 'Total Pedidos', 'Monto Total Ventas'];
         data = employeesList.map(e => {
-          const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, e.name));
+          const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, e.name) && !isUnpaidLoan(s));
           const totalAmount = empSales.reduce((sum, s) => sum + Number(s.total_price || 0), 0);
           return [
             e.name,
@@ -1253,8 +1315,19 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         ];
       } else {
         filename = 'Metricas_Operativas';
-        columns = ['Dia', 'Ventas', 'Pedidos'];
-        data = SALES_DATA.map(d => [d.day, `$${d.sales}`, d.orders]);
+        columns = ['Fecha', 'Ventas Reales', 'Pedidos'];
+        const dailyTotals: Record<string, { sales: number; orders: number }> = {};
+        getScopedSalesList()
+          .filter(s => !isUnpaidLoan(s))
+          .forEach(s => {
+            const dayKey = getLocalDateString(s.created_at) || 'Sin fecha';
+            if (!dailyTotals[dayKey]) dailyTotals[dayKey] = { sales: 0, orders: 0 };
+            dailyTotals[dayKey].sales += Number(s.total_price || 0);
+            dailyTotals[dayKey].orders += 1;
+          });
+        data = Object.entries(dailyTotals)
+          .sort((a, b) => b[0].localeCompare(a[0]))
+          .map(([day, stats]) => [day, stats.sales.toFixed(2), String(stats.orders)]);
       }
 
       const csvContent = [
@@ -1266,7 +1339,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `${filename}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -3409,7 +3482,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                       }
 
                       return filteredEmployees.map((emp) => {
-                        const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, emp.name));
+                        const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, emp.name) && !isUnpaidLoan(s));
                         const totalSalesAmount = empSales.reduce((acc, s) => acc + Number(s.total_price || 0), 0);
                         const isSelected = selectedEmployeeForSales && emp.id === selectedEmployeeForSales.id;
 
@@ -3461,18 +3534,25 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                 <div className="lg:col-span-7 bg-white rounded-[40px] border border-slate-200 shadow-sm p-6">
                   {selectedEmployeeForSales ? (
                     (() => {
-                      const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, selectedEmployeeForSales.name));
+                      const empSales = salesList.filter(s => namesMatch(s.assigned_to_name, selectedEmployeeForSales.name) && !isUnpaidLoan(s));
                       const totalSalesAmount = empSales.reduce((acc, s) => acc + Number(s.total_price || 0), 0);
+                      const todayLocalStr = getLocalDateString();
                       const salesToday = empSales.filter(s => {
-                        const todayStr = new Date().toISOString().split('T')[0];
-                        const dateStr = s.created_at ? new Date(s.created_at).toISOString().split('T')[0] : '';
-                        return dateStr === todayStr;
+                        const dateStr = s.created_at ? getLocalDateString(s.created_at) : '';
+                        return dateStr === todayLocalStr;
                       });
                       const totalTodayAmount = salesToday.reduce((acc, s) => acc + Number(s.total_price || 0), 0);
 
-                      // Métodos de Pago
-                      const cashSales = empSales.filter(s => s.payment_method === 'cash').reduce((acc, s) => acc + Number(s.total_price || 0), 0);
-                      const transferSales = empSales.filter(s => s.payment_method === 'transfer').reduce((acc, s) => acc + Number(s.total_price || 0), 0);
+                      // Métodos de Pago (con detección por columna o etiqueta)
+                      const isOrderTransferOrCard = (s: any) => {
+                        const pm = String(s.payment_method || '').toLowerCase();
+                        const items = String(s.items || '').toLowerCase();
+                        return pm === 'transfer' || pm === 'transferencia' || pm === 'card' || pm === 'tarjeta' ||
+                          items.includes('[método de pago: transfer') || items.includes('[payment_method: transfer') ||
+                          items.includes('[método de pago: tarjeta]') || items.includes('(transferencia)');
+                      };
+                      const transferSales = empSales.filter(s => isOrderTransferOrCard(s)).reduce((acc, s) => acc + Number(s.total_price || 0), 0);
+                      const cashSales = empSales.filter(s => !isOrderTransferOrCard(s)).reduce((acc, s) => acc + Number(s.total_price || 0), 0);
 
                       // Canales / Source
                       const posCount = empSales.filter(s => s.source === 'pos' || s.source === 'local').length;

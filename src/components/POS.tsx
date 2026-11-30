@@ -153,7 +153,9 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       }
 
       const existingLocation = parseJsonFields(existing?.last_location);
-      const trips = existingLocation.trips || [];
+      const trips = (Array.isArray(existingLocation.trips) && existingLocation.trips.length > 0)
+        ? existingLocation.trips
+        : (Array.isArray(existingLocation.driver_session?.trips) ? existingLocation.driver_session.trips : []);
       const newTrip = {
         id: 'T-' + Math.floor(10000 + Math.random() * 90000),
         trip_number: trips.length + 1,
@@ -170,10 +172,17 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         loaded_at: new Date().toISOString()
       };
 
-      const updatedLocation = {
+      const nextTrips = [...trips, newTrip];
+      const updatedLocation: any = {
         ...existingLocation,
-        trips: [...trips, newTrip]
+        trips: nextTrips
       };
+      if (existingLocation.driver_session) {
+        updatedLocation.driver_session = {
+          ...existingLocation.driver_session,
+          trips: nextTrips
+        };
+      }
 
       const { error: updateError } = await supabase
         .from('daily_attendance')
@@ -207,7 +216,9 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
     setLoading(true);
     try {
       const lastLoc = parseJsonFields(activeAttendance.last_location);
-      const trips = lastLoc.trips || [];
+      const trips = (Array.isArray(lastLoc.trips) && lastLoc.trips.length > 0)
+        ? lastLoc.trips
+        : (Array.isArray(lastLoc.driver_session?.trips) ? lastLoc.driver_session.trips : []);
       const activeTripIndex = trips.findIndex((t: any) => t.status === 'active');
       
       if (activeTripIndex === -1) {
@@ -234,10 +245,16 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       const updatedTrips = [...trips];
       updatedTrips[activeTripIndex] = updatedTrip;
       
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...lastLoc,
         trips: updatedTrips
       };
+      if (lastLoc.driver_session) {
+        updatedLocation.driver_session = {
+          ...lastLoc.driver_session,
+          trips: updatedTrips
+        };
+      }
       
       const { error: updateError } = await supabase
         .from('daily_attendance')
@@ -364,7 +381,10 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
 
       const todayStr = getLocalDateString();
       const lastLoc = targetAtt ? parseJsonFields(targetAtt.last_location) : {};
-      const trips = lastLoc.trips || [];
+      const sourceTrips = (Array.isArray(lastLoc.trips) && lastLoc.trips.length > 0)
+        ? lastLoc.trips
+        : (Array.isArray(lastLoc.driver_session?.trips) ? lastLoc.driver_session.trips : []);
+      const trips = sourceTrips.map((t: any) => ({ ...t }));
       
       let activeTrip = trips.find((t: any) => t.status === 'active');
 
@@ -396,10 +416,16 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         trips.push(activeTrip);
       }
 
-      const updatedLocation = {
+      const updatedLocation: any = {
         ...lastLoc,
         trips: trips
       };
+      if (lastLoc.driver_session) {
+        updatedLocation.driver_session = {
+          ...lastLoc.driver_session,
+          trips: trips
+        };
+      }
 
       const updatedAtt = {
         ...(targetAtt || {
@@ -1136,6 +1162,10 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       orderStatus = 'pending_payment';
       const totalJugsCount = cart.reduce((acc, item) => acc + item.quantity, 0);
       saveItems = `${itemsDescription} [GARRAFONES PRESTADOS FIADOS: ${totalJugsCount}]`;
+    } else if (paymentMethod === 'card' && !isPickupOrder) {
+      saveItems = `${saveItems} [MÉTODO DE PAGO: TARJETA]`;
+    } else if (paymentMethod === 'transfer' && !isPickupOrder && !saveItems.toLowerCase().includes('transferencia')) {
+      saveItems = `${saveItems} [MÉTODO DE PAGO: TRANSFERENCIA]`;
     }
 
     if (isActuallyDebt) {
@@ -1197,7 +1227,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       total_price: savePrice,
       status: orderStatus,
       source: isPickupOrder ? 'phone' : (saleChannel === 'whatsapp' ? 'whatsapp' : 'pos'),
-      payment_method: paymentMethod === 'borrowed' ? 'Garrafones Prestados' : paymentMethod === 'cash' ? 'cash' : paymentMethod === 'transfer' ? 'transfer' : paymentMethod === 'gift' ? 'cash' : 'cash',
+      payment_method: paymentMethod === 'borrowed' ? 'Garrafones Prestados' : paymentMethod === 'transfer' ? 'transfer' : paymentMethod === 'card' ? 'card' : 'cash',
       is_borrowed: paymentMethod === 'borrowed',
       borrowed_jugs_count: paymentMethod === 'borrowed' ? cart.reduce((acc, item) => acc + item.quantity, 0) : 0,
       borrowed_paid: false,
@@ -1220,9 +1250,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         // If there's partial debt split, save the second portion offline too
         if (isActuallyDebt && debtAmount > 0 && Number(posAmountPaidToday) > 0) {
           pendingList.push({
-            id: 'xxxx-xxxx-4xxx-yxxx'.replace(/[xy]/g, function(c) {
-              const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-            }),
+            id: generateOrderUUID(),
             customer_name: payload.customer_name,
             address: payload.address,
             items: `${itemsDescription} [SALDO PENDIENTE]`,

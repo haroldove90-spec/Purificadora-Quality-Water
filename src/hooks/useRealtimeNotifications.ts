@@ -106,6 +106,14 @@ export function useRealtimeNotifications(userRole: string | null) {
     }, 5000);
   };
 
+  const getDriverChannelRoles = () => {
+    const sessionInfo = getSessionInfo();
+    const roles = new Set<string>(['driver']);
+    if (sessionInfo?.user_id) roles.add(`driver_${sessionInfo.user_id}`);
+    if (sessionInfo?.employee_id) roles.add(`driver_${sessionInfo.employee_id}`);
+    return Array.from(roles);
+  };
+
   const fetchNotificationLogs = async (triggerAlerts = false) => {
     try {
       const twentyFourHoursAgo = new Date();
@@ -114,16 +122,15 @@ export function useRealtimeNotifications(userRole: string | null) {
       let query = supabase
         .from('notifications_log')
         .select('*')
+        .neq('type', 'driver_permissions_config')
         .gte('created_at', twentyFourHoursAgo.toISOString())
         .order('created_at', { ascending: false });
 
       // Filtrar por rol si no es admin
       if (userRole !== 'admin') {
-        const sessionInfo = getSessionInfo();
-        const myUserId = sessionInfo?.user_id;
-        if (userRole === 'driver' && myUserId) {
-          query = query.in('user_role', ['driver', `driver_${myUserId}`]);
-        } else {
+        if (userRole === 'driver') {
+          query = query.in('user_role', getDriverChannelRoles());
+        } else if (userRole) {
           query = query.eq('user_role', userRole);
         }
       }
@@ -132,7 +139,9 @@ export function useRealtimeNotifications(userRole: string | null) {
       if (error) throw error;
       
       if (data) {
-        const formatted: AppNotification[] = data.map(log => ({
+        const formatted: AppNotification[] = data
+          .filter(log => log.type !== 'driver_permissions_config')
+          .map(log => ({
           id: log.id,
           title: log.title,
           message: log.message,
@@ -181,12 +190,23 @@ export function useRealtimeNotifications(userRole: string | null) {
     twentyFourHoursAgo.setHours(twentyFourHoursAgo.getHours() - 24);
     
     try {
-      console.log('Marking notifications from last 24h as read...');
-      const { error } = await supabase
+      console.log('Marking notifications from last 24h as read for current role...');
+      let query = supabase
         .from('notifications_log')
         .update({ is_read: true })
         .eq('is_read', false)
+        .neq('type', 'driver_permissions_config')
         .gte('created_at', twentyFourHoursAgo.toISOString());
+
+      if (userRole !== 'admin') {
+        if (userRole === 'driver') {
+          query = query.in('user_role', getDriverChannelRoles());
+        } else if (userRole) {
+          query = query.eq('user_role', userRole);
+        }
+      }
+
+      const { error } = await query;
 
       if (error) {
         console.error('Persistence Error (markAllAsRead):', error);
@@ -218,14 +238,13 @@ export function useRealtimeNotifications(userRole: string | null) {
       // 1. Escuchar Historial de Notificaciones (Tablas directas)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications_log' }, (payload) => {
         const newLog = payload.new;
+        if (newLog?.type === 'driver_permissions_config') return;
         
         // Filtrar por rol
         // Si no es admin y el rol no coincide, ignorar
         if (userRole !== 'admin') {
-          const sessionInfo = getSessionInfo();
-          const myUserId = sessionInfo?.user_id;
-          if (userRole === 'driver' && myUserId) {
-            if (newLog.user_role !== 'driver' && newLog.user_role !== `driver_${myUserId}`) {
+          if (userRole === 'driver') {
+            if (!getDriverChannelRoles().includes(newLog.user_role)) {
               return;
             }
           } else if (newLog.user_role !== userRole) {
@@ -268,13 +287,12 @@ export function useRealtimeNotifications(userRole: string | null) {
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications_log' }, (payload) => {
         const updatedLog = payload.new;
+        if (updatedLog?.type === 'driver_permissions_config') return;
         
         // Si no es admin y el rol no coincide, ignorar
         if (userRole !== 'admin') {
-          const sessionInfo = getSessionInfo();
-          const myUserId = sessionInfo?.user_id;
-          if (userRole === 'driver' && myUserId) {
-            if (updatedLog.user_role !== 'driver' && updatedLog.user_role !== `driver_${myUserId}`) {
+          if (userRole === 'driver') {
+            if (!getDriverChannelRoles().includes(updatedLog.user_role)) {
               return;
             }
           } else if (updatedLog.user_role !== userRole) {
