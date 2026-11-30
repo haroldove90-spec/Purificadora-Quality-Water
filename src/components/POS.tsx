@@ -24,6 +24,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { normalizeEmployeeName, namesMatch, getLocalDateString } from '../utils/nameHelper';
 import { getOrderRoute } from '../utils/routeHelper';
+import { acquireOfflineSyncLock, releaseOfflineSyncLock } from '../utils/tripSyncHelper';
 
 interface Product {
   id: string;
@@ -809,6 +810,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
 
   // Background Auto Sychronization for Offline Sales
   const syncOfflineSales = async () => {
+    if (!acquireOfflineSyncLock()) return;
     try {
       const pendingStr = localStorage.getItem('pending_offline_sales');
       if (!pendingStr) return;
@@ -820,9 +822,10 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       const successfulIndexes: number[] = [];
       
       for (let i = 0; i < pendingList.length; i++) {
-        const payload = pendingList[i];
+        const rawPayload = pendingList[i];
+        const { _tripSynced, ...cleanOrderPayload } = rawPayload || {};
         try {
-          const { error } = await safeInsertOrder(payload);
+          const { error } = await safeInsertOrder(cleanOrderPayload);
           const isDuplicate = error && (
             error.code === '23505' || 
             error.message?.toLowerCase().includes('duplicate') ||
@@ -831,11 +834,13 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
           if (!error || isDuplicate) {
             successfulIndexes.push(i);
 
-            // Sincronizar estadísticas de la partida de asignación de viaje en Supabase para ventas offline
-            const { regular, small } = parseJugsFromItemsString(payload.items || '');
-            const driverName = payload.assigned_to_name || payload.assigned_to;
-            if (driverName && (regular > 0 || small > 0)) {
-              await updateDriverAttendanceJugs(driverName, regular, small);
+            // Solo actualizar garrafones del viaje si no se descontaron ya al guardar offline
+            if (!_tripSynced && !isDuplicate) {
+              const { regular, small } = parseJugsFromItemsString(cleanOrderPayload.items || '');
+              const driverName = cleanOrderPayload.assigned_to_name || cleanOrderPayload.assigned_to;
+              if (driverName && (regular > 0 || small > 0)) {
+                await updateDriverAttendanceJugs(driverName, regular, small, !!cleanOrderPayload.is_borrowed);
+              }
             }
           } else {
             console.error('Error insertando venta offline:', error);
@@ -861,6 +866,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       }
     } catch (err) {
       console.error('Error en proceso global de sincronización:', err);
+    } finally {
+      releaseOfflineSyncLock();
     }
   };
 
@@ -1245,7 +1252,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       try {
         const pendingStr = localStorage.getItem('pending_offline_sales');
         const pendingList = pendingStr ? JSON.parse(pendingStr) : [];
-        pendingList.push(payload);
+        pendingList.push({ ...payload, _tripSynced: true });
         
         // If there's partial debt split, save the second portion offline too
         if (isActuallyDebt && debtAmount > 0 && Number(posAmountPaidToday) > 0) {
@@ -1260,7 +1267,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
             payment_method: 'cash',
             assigned_to: payload.assigned_to,
             assigned_to_name: payload.assigned_to_name,
-            created_at: new Date().toISOString()
+            created_at: new Date().toISOString(),
+            _tripSynced: true
           });
         }
 

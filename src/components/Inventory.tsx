@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Plus, Search, Package, Trash2, Edit3, Save, X, Loader2, DollarSign, Tag, Info, Printer, Download } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
+import { getLocalDateString } from '../utils/nameHelper';
 
 interface Product {
   id: string;
@@ -162,7 +163,7 @@ export default function Products({ userRole }: { userRole: string | null }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Catalogo_Productos_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Catalogo_Productos_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

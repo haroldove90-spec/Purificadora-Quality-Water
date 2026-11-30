@@ -16,6 +16,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { acquireOfflineSyncLock, releaseOfflineSyncLock } from '../utils/tripSyncHelper';
 
 export interface SupabaseOperationLog {
   id: string;
@@ -159,7 +160,8 @@ export default function SmartSupabaseButton() {
 
   // Inserción auto-recuperable de órdenes locales a Supabase (limpia columnas no existentes dinámicamente)
   const safeInsertOrder = async (payload: any): Promise<{ error: any }> => {
-    let cleanedPayload = { ...payload };
+    const cleanedPayload: any = { ...payload };
+    delete cleanedPayload._tripSynced;
 
     const isUUID = (str: any) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
@@ -171,6 +173,7 @@ export default function SmartSupabaseButton() {
     }
 
     let attempts = 0;
+    let lastError: any = null;
     while (attempts < 10) {
       attempts++;
       try {
@@ -246,17 +249,31 @@ export default function SmartSupabaseButton() {
           }
         }
 
+        lastError = error;
         if (!modified) {
-          // Si no hubo cambio y llevamos varios intentos, guardar esquema básico universal
-          if (attempts >= 2) {
-            cleanedPayload = {
+          // Si no hubo cambio y llevamos varios intentos, construir respaldo mínimo PRESERVANDO repartidor y método de pago
+          if (attempts === 2) {
+            let safeItems = String(payload.items || 'Garrafones');
+            if (payload.assigned_to_name && !safeItems.toLowerCase().includes('assigned_to_name')) {
+              safeItems += ` [assigned_to_name: ${payload.assigned_to_name}]`;
+            }
+            if (payload.payment_method && !safeItems.toLowerCase().includes('payment_method')) {
+              safeItems += ` [payment_method: ${payload.payment_method}]`;
+            }
+            const minimalPayload: any = {
               customer_name: payload.customer_name || 'Cliente en Ruta',
               address: payload.address || 'Venta en Calle',
-              items: payload.items || 'Garrafones',
+              items: safeItems,
               total_price: Number(payload.total_price) || 0,
               status: payload.status || 'delivered',
+              assigned_to_name: payload.assigned_to_name || null,
               created_at: payload.created_at || new Date().toISOString()
             };
+            if (isUUID(payload.id)) {
+              minimalPayload.id = payload.id;
+            }
+            Object.keys(cleanedPayload).forEach(k => delete cleanedPayload[k]);
+            Object.assign(cleanedPayload, minimalPayload);
             modified = true;
           } else {
             return { error };
@@ -266,74 +283,102 @@ export default function SmartSupabaseButton() {
         return { error: err };
       }
     }
-    return { error: null }; // Se descarta para no trabar la cola
+    return { error: lastError || { message: 'No se pudo sincronizar el registro tras varios intentos' } };
   };
 
   // Sync pending local records to Supabase
   const syncPendingRecords = async () => {
-    setIsSyncing(true);
-    let list: any[] = [];
-    try {
-      const sales = JSON.parse(localStorage.getItem('pending_offline_sales') || '[]');
-      const orders = JSON.parse(localStorage.getItem('pending_offline_orders') || '[]');
-      if (Array.isArray(sales)) list.push(...sales);
-      if (Array.isArray(orders)) list.push(...orders);
-    } catch (_) {}
-
-    if (list.length === 0) {
-      setIsSyncing(false);
-      showToast('No hay registros locales pendientes de sincronizar.', true);
+    if (!acquireOfflineSyncLock()) {
+      showToast('Sincronización en curso, espera un momento...', true);
       return;
     }
 
-    const initialPending = list.length;
-    const startTime = performance.now();
-    let uploaded = 0;
-    const remaining: any[] = [];
-
-    for (const item of list) {
+    setIsSyncing(true);
+    try {
+      let salesList: any[] = [];
+      let ordersList: any[] = [];
       try {
-        const { error } = await safeInsertOrder(item);
-        if (!error) {
-          uploaded++;
-        } else {
-          remaining.push(item);
-        }
-      } catch (err) {
-        remaining.push(item);
+        const sales = JSON.parse(localStorage.getItem('pending_offline_sales') || '[]');
+        const orders = JSON.parse(localStorage.getItem('pending_offline_orders') || '[]');
+        if (Array.isArray(sales)) salesList = sales;
+        if (Array.isArray(orders)) ordersList = orders;
+      } catch (_) {}
+
+      const initialPending = salesList.length + ordersList.length;
+      if (initialPending === 0) {
+        showToast('No hay registros locales pendientes de sincronizar.', true);
+        return;
       }
+
+      const startTime = performance.now();
+      let uploaded = 0;
+      const remainingSales: any[] = [];
+      const remainingOrders: any[] = [];
+
+      for (const item of salesList) {
+        try {
+          const { error } = await safeInsertOrder(item);
+          if (!error) {
+            uploaded++;
+          } else {
+            remainingSales.push(item);
+          }
+        } catch (_) {
+          remainingSales.push(item);
+        }
+      }
+
+      for (const item of ordersList) {
+        try {
+          const { error } = await safeInsertOrder(item);
+          if (!error) {
+            uploaded++;
+          } else {
+            remainingOrders.push(item);
+          }
+        } catch (_) {
+          remainingOrders.push(item);
+        }
+      }
+
+      const elapsed = Math.round(performance.now() - startTime);
+      const totalRemaining = remainingSales.length + remainingOrders.length;
+
+      if (remainingSales.length > 0) {
+        localStorage.setItem('pending_offline_sales', JSON.stringify(remainingSales));
+      } else {
+        localStorage.removeItem('pending_offline_sales');
+      }
+
+      if (remainingOrders.length > 0) {
+        localStorage.setItem('pending_offline_orders', JSON.stringify(remainingOrders));
+      } else {
+        localStorage.removeItem('pending_offline_orders');
+      }
+
+      setPendingCount(totalRemaining);
+      setSyncedCount(prev => prev + uploaded);
+
+      const isSuccess = uploaded > 0 || totalRemaining === 0;
+      addLog(
+        'sync',
+        isSuccess ? 'success' : 'error',
+        elapsed,
+        `Sincronizados: ${uploaded} de ${initialPending} pendientes (${totalRemaining} restantes)`
+      );
+
+      showToast(
+        uploaded > 0
+          ? `✅ ${uploaded} registro(s) sincronizado(s) con Supabase (${elapsed} ms)`
+          : totalRemaining === 0
+            ? `✅ Cola local sincronizada con éxito`
+            : `⚠️ ${totalRemaining} registros no pudieron subirse`,
+        isSuccess
+      );
+    } finally {
+      setIsSyncing(false);
+      releaseOfflineSyncLock();
     }
-
-    const elapsed = Math.round(performance.now() - startTime);
-
-    if (remaining.length > 0) {
-      localStorage.setItem('pending_offline_sales', JSON.stringify(remaining));
-      localStorage.removeItem('pending_offline_orders');
-    } else {
-      localStorage.removeItem('pending_offline_sales');
-      localStorage.removeItem('pending_offline_orders');
-    }
-
-    setPendingCount(remaining.length);
-    setSyncedCount(prev => prev + uploaded);
-    setIsSyncing(false);
-
-    const isSuccess = uploaded > 0 || remaining.length === 0;
-    addLog(
-      'sync',
-      isSuccess ? 'success' : 'error',
-      elapsed,
-      `Sincronizados: ${uploaded} de ${initialPending} pendientes (${remaining.length} restantes)`
-    );
-
-    showToast(
-      uploaded > 0
-        ? `✅ ${uploaded} registro(s) sincronizado(s) con Supabase (${elapsed} ms)`
-        : remaining.length === 0
-          ? `✅ Cola local sincronizada con éxito`
-          : `⚠️ ${remaining.length} registros no pudieron subirse`,
-      isSuccess
-    );
   };
 
   const handleClearPendingQueue = () => {

@@ -274,8 +274,11 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
   // Selected customer analytics
   const calculateCustomerStats = () => {
     const totalPurchases = selectedOrders.length;
-    const totalAmount = selectedOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
-    const avgTicket = totalPurchases > 0 ? totalAmount / totalPurchases : 0;
+    const revenueOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
+    const totalAmount = revenueOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
+    const avgTicket = revenueOrders.length > 0 ? totalAmount / revenueOrders.length : 0;
     
     // Calculate favorite item
     const itemCounts: { [key: string]: number } = {};
@@ -305,9 +308,12 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
 
   // Grouped temporal data for the selected client chart
   const getTemporalData = () => {
+    const chartOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
     if (metricsTab === 'daily') {
       const groups: { [key: string]: number } = {};
-      selectedOrders.forEach(o => {
+      chartOrders.forEach(o => {
         const day = getLocalDateString(o.created_at);
         if (day) groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);
       });
@@ -317,7 +323,7 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
         .slice(-15); // Show last 15 days of active logs
     } else if (metricsTab === 'weekly') {
       const groups: { [key: string]: number } = {};
-      selectedOrders.forEach(o => {
+      chartOrders.forEach(o => {
         const d = new Date(o.created_at);
         const day = d.getDay();
         const diff = d.getDate() - day + (day === 0 ? -6 : 1);
@@ -331,7 +337,7 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
     } else {
       const groups: { [key: string]: number } = {};
       const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-      selectedOrders.forEach(o => {
+      chartOrders.forEach(o => {
         const d = new Date(o.created_at);
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         groups[key] = (groups[key] || 0) + (Number(o.total_price) || 0);

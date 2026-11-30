@@ -1,6 +1,7 @@
 
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getLocalDateString } from './nameHelper';
 
 interface PDFExportOptions {
   title: string;
@@ -60,5 +61,5 @@ export const exportToPDF = ({ title, subtitle, columns, data, filename }: PDFExp
     );
   }
 
-  doc.save(`${filename}_${new Date().toISOString().split('T')[0]}.pdf`);
+  doc.save(`${filename}_${getLocalDateString()}.pdf`);
 };

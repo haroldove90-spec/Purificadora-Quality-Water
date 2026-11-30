@@ -260,8 +260,11 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
   // Selected customer or global analytics
   const calculateStats = () => {
     const totalPurchases = selectedOrders.length;
-    const totalAmount = selectedOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
-    const avgTicket = totalPurchases > 0 ? totalAmount / totalPurchases : 0;
+    const revenueOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
+    const totalAmount = revenueOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
+    const avgTicket = revenueOrders.length > 0 ? totalAmount / revenueOrders.length : 0;
     
     // Calculate favorite item
     const itemCounts: { [key: string]: number } = {};
@@ -309,7 +312,10 @@ export default function SalesHistoryCustomers({ userRole }: { userRole: string }
   // Grouped temporal data for chart
   const getTemporalData = () => {
     const groups: { [key: string]: number } = {};
-    selectedOrders.forEach(o => {
+    const chartOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
+    chartOrders.forEach(o => {
       const day = getLocalDateString(o.created_at);
       if (day) {
         groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);

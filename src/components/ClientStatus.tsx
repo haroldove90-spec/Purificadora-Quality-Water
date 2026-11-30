@@ -6,7 +6,7 @@ import {
   History, Plus, Check, Loader2, Calendar, DollarSign, Printer, Download
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
-import { namesMatch } from '../utils/nameHelper';
+import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 import { exportToPDF } from '../utils/pdfExport';
 
 interface Product {
@@ -146,7 +146,7 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Historial_Consumo_${(userName || 'Usuario').replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Historial_Consumo_${(userName || 'Usuario').replace(/\s+/g, '_')}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

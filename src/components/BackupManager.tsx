@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
+import { getLocalDateString } from '../utils/nameHelper';
 
 interface ModuleConfig {
   id: string;
@@ -312,7 +313,7 @@ export default function BackupManager() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Respaldo_${mod.tableName}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Respaldo_${mod.tableName}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

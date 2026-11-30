@@ -33,6 +33,18 @@ import { useDriverRoute } from '../hooks/useDriverRoute';
 import { handleCompleteDelivery } from '../services/deliveryService';
 import { exportToPDF } from '../utils/pdfExport';
 import { namesMatch, getLocalDateString } from '../utils/nameHelper';
+import { parseJugsFromOrderItems } from '../utils/tripSyncHelper';
+
+const generateOrderUUID = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+};
 
 export default function DeliveryRoute({ userRole, userName }: { userRole?: string | null; userName?: string | null } = {}) {
   const [deliveries, setDeliveries] = useState<Order[]>([]);
@@ -630,6 +642,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       }
 
       const orderPayload: any = {
+        id: generateOrderUUID(),
         customer_name: directSaleCustomerName.trim() || 'Cliente en Ruta (Venta Directa)',
         address: directSaleAddress.trim() || 'Reparto / Venta en Calle',
         items: finalItems,
@@ -650,10 +663,10 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       const { error: insErr } = await safeInsertOrder(orderPayload);
       if (insErr) {
         console.warn('Error guardando venta directa en Supabase:', insErr);
-        // Respaldo offline
+        // Respaldo offline (marcado con _tripSynced porque abajo actualizamos el viaje inmediatamente)
         try {
           const offlineList = JSON.parse(localStorage.getItem('pending_offline_sales') || '[]');
-          offlineList.push(orderPayload);
+          offlineList.push({ ...orderPayload, _tripSynced: true });
           localStorage.setItem('pending_offline_sales', JSON.stringify(offlineList));
         } catch (_) {}
       }
@@ -748,6 +761,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       const isBorrowed = takeOrderPaymentMethod === 'borrowed';
 
       const orderPayload: any = {
+        id: generateOrderUUID(),
         customer_name: takeOrderCustomerName.trim(),
         phone: takeOrderPhone.trim() || null,
         address: takeOrderAddress.trim(),
@@ -769,7 +783,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
         console.warn('Error guardando pedido tomado en Supabase:', insErr);
         try {
           const offlineList = JSON.parse(localStorage.getItem('pending_offline_orders') || '[]');
-          offlineList.push(orderPayload);
+          offlineList.push({ ...orderPayload, _tripSynced: true });
           localStorage.setItem('pending_offline_orders', JSON.stringify(offlineList));
         } catch (_) {}
       }
@@ -817,8 +831,14 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
     if (!selectedDelivery || !currentDelivery) return;
     setCompleting(true);
     
-    const totalRegularSold = soldAzul + soldRosa + soldColor;
-    const totalSmallSold = soldPequeno;
+    const manualRegularSold = soldAzul + soldRosa + soldColor;
+    const manualSmallSold = soldPequeno;
+    const hasManualCounts = manualRegularSold > 0 || manualSmallSold > 0;
+    const parsedOrderCounts = hasManualCounts
+      ? { regular: manualRegularSold, small: manualSmallSold }
+      : parseJugsFromOrderItems(deliveryItems || currentDelivery.items || '');
+    const totalRegularSold = parsedOrderCounts.regular;
+    const totalSmallSold = parsedOrderCounts.small;
     
     try {
       if (isGift) {

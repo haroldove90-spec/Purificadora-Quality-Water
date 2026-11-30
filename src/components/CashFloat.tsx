@@ -179,7 +179,9 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
     };
 
     const emp = employees.find(e => namesMatch(e.name, driverName));
-    const isOperator = emp?.role === 'operator' || currentUser.role === 'operator';
+    const isOperator = emp
+      ? emp.role === 'operator'
+      : (namesMatch(driverName, currentUser.name) && currentUser.role === 'operator');
 
     if (isOperator) {
       const ownKey = Object.keys(todaySales).find(k => namesMatch(k, driverName));
@@ -1982,7 +1984,9 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       const att = attendances.find(a => namesMatch(a.user_name, emp.name));
       const sales = getDriverSalesObj(emp.name);
       
-      const lastLoc = parseJsonFields(att?.last_location);
+      const rawLoc = parseJsonFields(att?.last_location);
+      const roleSession = emp.role === 'operator' ? rawLoc.operator_session : rawLoc.driver_session;
+      const lastLoc = roleSession ? { ...rawLoc, ...roleSession } : rawLoc;
       const floatVal = lastLoc.cash_float !== undefined && lastLoc.cash_float !== null ? Number(lastLoc.cash_float) : null;
       const isClosed = !!lastLoc.cash_closed;
       const closedAt = lastLoc.cash_closed_at || null;
@@ -2013,20 +2017,25 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         ? Number(lastLoc.cash_transfer_orders_count)
         : (sales.transferOrdersCount || 0);
 
-      const trips = lastLoc.trips || [];
+      const trips = getSyncedTrips(rawLoc);
       const activeTripsCount = trips.filter((t: any) => t.status === 'active').length;
       const closedTripsCount = trips.filter((t: any) => t.status === 'closed').length;
       
       const totalLoadedJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.loaded_qty) || 0), 0);
-      const totalSoldJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.sold_qty) || 0), 0);
+      const totalSoldJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.sold_qty) || 0) + (Number(t.sold_qty_pequeno) || 0), 0);
       const totalBorrowedJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.borrowed_qty) || 0), 0);
       const totalReturnedUnsoldJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.returned_unsold_qty) || 0), 0);
       const totalReturnedEmptyJugs = trips.reduce((acc: number, t: any) => acc + (Number(t.returned_empty_qty) || 0), 0);
 
-      // Active load on vehicle is simply what was loaded on active trips
+      // Active load remaining on vehicle = loaded minus sold and borrowed jugs
       const currentVehicleInventory = trips
         .filter((t: any) => t.status === 'active')
-        .reduce((acc: number, t: any) => acc + (Number(t.loaded_qty) || 0), 0);
+        .reduce((acc: number, t: any) => {
+          const loaded = Number(t.loaded_qty) || 0;
+          const sold = (Number(t.sold_qty) || 0) + (Number(t.sold_qty_pequeno) || 0);
+          const borrowed = Number(t.borrowed_qty) || 0;
+          return acc + Math.max(0, loaded - sold - borrowed);
+        }, 0);
 
       const calculatedTotalToDeliver = (floatVal !== null ? floatVal : 0) + salesTotal + recoveredLoansTotal;
       const finalTotalToDeliver = isClosed && lastLoc.cash_total_to_deliver !== undefined

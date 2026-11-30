@@ -25,6 +25,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { getLocalDateString, normalizeEmployeeName, namesMatch } from '../utils/nameHelper';
+import { updateDriverTripInventory } from '../utils/tripSyncHelper';
 
 interface BorrowedJugsProps {
   userRole?: string | null;
@@ -218,16 +219,19 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
       if (statusFilter === 'pending' && isPaid) return false;
       if (statusFilter === 'paid' && !isPaid) return false;
 
-      // Period filter
+      // Period filter (uses payment date for paid loans so old loans paid today appear in Today)
       const orderDate = o.created_at ? getLocalDateString(o.created_at) : '';
+      const paidDate = o.borrowed_paid_at ? getLocalDateString(o.borrowed_paid_at) : '';
+      const effectiveDate = isPaid ? (paidDate || orderDate) : orderDate;
 
-      // Drivers only see last 2 days by default per policy
+      // Drivers always see ALL unpaid/pending loans so they can collect them;
+      // 2-day policy applies only to already paid history
       if (isDriver) {
-        if (orderDate && orderDate < twoDaysAgoStr) return false;
+        if (isPaid && effectiveDate && effectiveDate < twoDaysAgoStr) return false;
       } else {
-        if (periodFilter === 'today' && orderDate !== todayStr) return false;
-        if (periodFilter === '2days' && orderDate < twoDaysAgoStr) return false;
-        if (periodFilter === 'week' && orderDate < weekAgoStr) return false;
+        if (periodFilter === 'today' && effectiveDate !== todayStr) return false;
+        if (periodFilter === '2days' && effectiveDate < twoDaysAgoStr) return false;
+        if (periodFilter === 'week' && effectiveDate < weekAgoStr) return false;
       }
 
       return true;
@@ -253,7 +257,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
     return 1;
   };
 
-  // KPIs
+  // KPIs (scoped to driver's own loans when viewed by a driver)
   const stats = useMemo(() => {
     let pendingJugs = 0;
     let pendingAmount = 0;
@@ -261,8 +265,11 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
     let paidAmountToday = 0;
 
     const todayStr = getLocalDateString();
+    const scopedOrders = isDriver && normalizedUser
+      ? orders.filter(o => namesMatch(o.assigned_to_name || '', normalizedUser))
+      : orders;
 
-    orders.forEach(o => {
+    scopedOrders.forEach(o => {
       const jugs = getJugsCount(o);
       const isPaid = isOrderPaid(o);
       const amount = Number(o.total_price || 0);
@@ -273,7 +280,9 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
       } else {
         const orderDate = o.created_at ? getLocalDateString(o.created_at) : '';
         const paidDate = o.borrowed_paid_at ? getLocalDateString(o.borrowed_paid_at) : '';
-        const isPaidToday = paidDate === todayStr || orderDate === todayStr || (o.items && o.items.includes(todayStr));
+        const isPaidToday = paidDate
+          ? paidDate === todayStr
+          : ((o.items && o.items.includes(todayStr)) || orderDate === todayStr);
         if (isPaidToday) {
           paidJugsToday += jugs;
           paidAmountToday += amount;
@@ -287,7 +296,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
       paidJugsToday,
       paidAmountToday
     };
-  }, [orders]);
+  }, [orders, isDriver, normalizedUser]);
 
   // Open modal to pay borrowed jugs
   const handleOpenPayModal = (order: BorrowedOrder) => {
@@ -297,20 +306,37 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
     setPaymentNotes('');
   };
 
-  // Process payment of borrowed jugs
+  // Process payment of borrowed jugs (supports both full and partial payments accurately)
   const handleConfirmPayment = async () => {
     if (!selectedOrder) return;
+    const paidAmt = Number(paymentAmount);
+    if (!paidAmt || paidAmt <= 0) {
+      alert('Por favor ingresa un monto de pago válido mayor a $0.');
+      return;
+    }
     setIsProcessingPayment(true);
 
     try {
       const nowIso = new Date().toISOString();
-      const updatedItems = `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paymentAmount} (${paymentMethod === 'cash' ? 'EFECTIVO' : 'TRANSFERENCIA'})] [COBRADO POR: ${userName || 'Repartidor'}] [FECHA COBRO: ${new Date().toLocaleDateString('es-MX')}]`;
+      const todayIso = getLocalDateString();
+      const todayMx = new Date().toLocaleDateString('es-MX');
+      const originalTotal = Number(selectedOrder.total_price || 0);
+      const isPartial = originalTotal > 0 && paidAmt < originalTotal;
+      const remainder = isPartial ? Number((originalTotal - paidAmt).toFixed(2)) : 0;
+      const methodLabel = paymentMethod === 'cash' ? 'EFECTIVO' : 'TRANSFERENCIA';
+      const notesTag = paymentNotes.trim() ? ` [Nota: ${paymentNotes.trim()}]` : '';
+      const collectorName = userName || 'Repartidor';
 
-      // 1. Try full update with optional columns
+      const updatedItems = isPartial
+        ? `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paidAmt} de $${originalTotal} (${methodLabel})] [ABONO PARCIAL] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]${notesTag}`
+        : `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paidAmt} (${methodLabel})] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]${notesTag}`;
+
+      // 1. Try full update with optional columns (updating total_price to the actual amount collected)
       const fullRes = await supabase
         .from('orders')
         .update({
           status: 'delivered',
+          total_price: paidAmt,
           payment_method: paymentMethod,
           items: updatedItems,
           borrowed_paid: true,
@@ -326,6 +352,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
           .from('orders')
           .update({
             status: 'delivered',
+            total_price: paidAmt,
             items: updatedItems
           })
           .eq('id', selectedOrder.id);
@@ -333,12 +360,50 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
         if (safeRes.error) throw safeRes.error;
       }
 
+      // 3. If partial payment, create a new pending_payment order for the unpaid balance
+      if (isPartial && remainder > 0) {
+        const remainingJugs = getJugsCount(selectedOrder);
+        const remainderItems = `${selectedOrder.items} [SALDO RESTANTE FIADO: $${remainder}] [is_borrowed: true]`;
+        const remainderPayload: any = {
+          customer_name: selectedOrder.customer_name,
+          address: selectedOrder.address || 'Planta / Ruta',
+          items: remainderItems,
+          total_price: remainder,
+          status: 'pending_payment',
+          source: 'local',
+          payment_method: 'Garrafones Prestados',
+          is_borrowed: true,
+          borrowed_jugs_count: remainingJugs,
+          borrowed_paid: false,
+          borrowed_status: 'pending',
+          assigned_to_name: selectedOrder.assigned_to_name || collectorName,
+          created_at: nowIso
+        };
+
+        const remRes = await supabase.from('orders').insert([remainderPayload]);
+        if (remRes.error) {
+          const safeRem = await supabase.from('orders').insert([{
+            customer_name: remainderPayload.customer_name,
+            address: remainderPayload.address,
+            items: remainderPayload.items,
+            total_price: remainder,
+            status: 'pending_payment',
+            source: 'local',
+            assigned_to_name: remainderPayload.assigned_to_name,
+            created_at: nowIso
+          }]);
+          if (safeRem.error) throw safeRem.error;
+        }
+      }
+
       // Log notification in try/catch so any log error doesn't abort the payment
       try {
         await supabase.from('notifications_log').insert([
           {
-            title: '💵 Pago de Garrafones Fiados Registrado',
-            message: `Se cobraron $${paymentAmount} de garrafones fiados a ${selectedOrder.customer_name}. Cobrado por ${userName || 'Repartidor'}.`,
+            title: isPartial ? '💵 Abono Parcial de Garrafones Fiados' : '💵 Pago de Garrafones Fiados Registrado',
+            message: isPartial
+              ? `Se abonaron $${paidAmt} de $${originalTotal} a ${selectedOrder.customer_name} (saldo pendiente: $${remainder}). Cobrado por ${collectorName}.`
+              : `Se cobraron $${paidAmt} de garrafones fiados a ${selectedOrder.customer_name}. Cobrado por ${collectorName}.`,
             type: 'finance',
             user_role: 'admin',
             is_read: false
@@ -348,7 +413,11 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
         console.warn('notifications_log insert skipped or error:', notifErr);
       }
 
-      alert(`¡Pago de $${paymentAmount} registrado con éxito para ${selectedOrder.customer_name}!`);
+      alert(
+        isPartial
+          ? `¡Abono parcial de $${paidAmt.toFixed(2)} registrado con éxito para ${selectedOrder.customer_name}!\nSaldo pendiente generado: $${remainder.toFixed(2)}.`
+          : `¡Pago de $${paidAmt.toFixed(2)} registrado con éxito para ${selectedOrder.customer_name}!`
+      );
       setSelectedOrder(null);
       await fetchBorrowedOrders();
     } catch (err: any) {
@@ -420,6 +489,15 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
         const fallbackRes = await supabase.from('orders').insert([safePayload]);
         if (fallbackRes.error) throw fallbackRes.error;
       }
+
+      // Sincronizar inventario del viaje del repartidor (borrowed_qty)
+      const isSmallJug = newJugType.toLowerCase().includes('peque') || newJugType.toLowerCase().includes('10l') || newJugType.toLowerCase().includes('11l');
+      await updateDriverTripInventory(
+        newOrderPayload.assigned_to_name,
+        isSmallJug ? 0 : newJugsCount,
+        isSmallJug ? newJugsCount : 0,
+        true
+      );
 
       // Notify
       try {

@@ -23,7 +23,8 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { getOrderRoute } from '../utils/routeHelper';
-import { namesMatch } from '../utils/nameHelper';
+import { namesMatch, getLocalDateString } from '../utils/nameHelper';
+import { updateDriverTripInventory } from '../utils/tripSyncHelper';
 
 interface TransferSalesProps {
   userRole: string;
@@ -42,6 +43,7 @@ interface TransferOrder {
   assigned_to_name?: string;
   assigned_route?: string;
   created_at: string;
+  borrowed_paid_at?: string;
   transfer_validated?: boolean;
   transfer_validated_by?: string;
   transfer_validated_at?: string;
@@ -212,6 +214,15 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
         if (fallbackRes.error) throw fallbackRes.error;
       }
 
+      // Sincronizar inventario del viaje del repartidor si aplica
+      const isSmallJug = newJugType.toLowerCase().includes('peque') || newJugType.toLowerCase().includes('10l') || newJugType.toLowerCase().includes('11l');
+      await updateDriverTripInventory(
+        payload.assigned_to_name,
+        isSmallJug ? 0 : newJugsCount,
+        isSmallJug ? newJugsCount : 0,
+        false
+      );
+
       try {
         await supabase.from('notifications_log').insert([{
           title: '💳 Venta por Transferencia Registrada',
@@ -257,12 +268,13 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
 
       if (error) {
         // Fallback update if columns are missing
-        await supabase
+        const { error: fallbackError } = await supabase
           .from('orders')
           .update({
             items: updatedItems
           })
           .eq('id', order.id);
+        if (fallbackError) throw fallbackError;
       }
 
       // Log notification
@@ -297,35 +309,36 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
 
   // Filtered list
   const filteredTransfers = useMemo(() => {
-    const todayStr = new Date().toLocaleDateString('en-CA');
+    const todayStr = getLocalDateString();
     const yesterdayDate = new Date();
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = yesterdayDate.toLocaleDateString('en-CA');
+    const yesterdayStr = getLocalDateString(yesterdayDate);
     
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    const sevenDaysAgoStr = getLocalDateString(sevenDaysAgo);
 
     const twoDaysAgo = new Date();
     twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    twoDaysAgo.setHours(0, 0, 0, 0);
+    const twoDaysAgoStr = getLocalDateString(twoDaysAgo);
 
     return transfers.filter(order => {
-      // Driver restriction: strictly own sales and max 2 days
+      const effectiveTimestamp = order.borrowed_paid_at || order.created_at;
+      const effectiveDateStr = effectiveTimestamp ? getLocalDateString(effectiveTimestamp) : '';
+
+      // Driver restriction: strictly own sales and max 2 days (based on payment/order date)
       if (userRole === 'driver') {
-        const isOwn = namesMatch(order.assigned_to_name, userName);
+        const isOwn = namesMatch(order.assigned_to_name, userName) ||
+          (order.items && userName && order.items.toLowerCase().includes(`[cobrado por: ${userName.toLowerCase()}]`));
         if (!isOwn) return false;
 
-        const orderDate = order.created_at ? new Date(order.created_at) : null;
-        if (orderDate && orderDate < twoDaysAgo) return false;
+        if (effectiveDateStr && effectiveDateStr < twoDaysAgoStr) return false;
       }
 
-      // Date filtering
-      const orderDate = order.created_at ? new Date(order.created_at) : null;
-      const orderDateStr = orderDate ? orderDate.toLocaleDateString('en-CA') : '';
-
-      if (dateRange === 'today' && orderDateStr !== todayStr) return false;
-      if (dateRange === 'yesterday' && orderDateStr !== yesterdayStr) return false;
-      if (dateRange === 'week' && orderDate && orderDate < sevenDaysAgo) return false;
+      // Date filtering (uses borrowed_paid_at for recovered loans paid today)
+      if (dateRange === 'today' && effectiveDateStr !== todayStr) return false;
+      if (dateRange === 'yesterday' && effectiveDateStr !== yesterdayStr) return false;
+      if (dateRange === 'week' && effectiveDateStr && effectiveDateStr < sevenDaysAgoStr) return false;
 
       // Status filtering
       if (statusFilter === 'pending' && order.transfer_validated) return false;
@@ -389,7 +402,7 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
       subtitle: `QualityWater Purificadora - Total: $${metrics.totalAmount.toFixed(2)} | Validadas: $${metrics.validatedAmount.toFixed(2)} | Pendientes: $${metrics.pendingAmount.toFixed(2)}`,
       columns,
       data,
-      filename: `Ventas_Transferencia_${new Date().toISOString().split('T')[0]}`
+      filename: `Ventas_Transferencia_${getLocalDateString()}`
     });
   };
 

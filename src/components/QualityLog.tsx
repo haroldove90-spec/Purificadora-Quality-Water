@@ -5,6 +5,7 @@ import { useQualityEngine } from '../hooks/useQualityEngine';
 import { useRealtimeNotifications } from '../hooks/useRealtimeNotifications';
 import { exportToPDF } from '../utils/pdfExport';
 import { supabase } from '../lib/supabaseClient';
+import { getLocalDateString } from '../utils/nameHelper';
 
 interface QualityLogProps {
   userRole?: 'admin' | 'operator' | 'driver' | 'client' | 'supervisor' | string | null;
@@ -178,7 +179,7 @@ export default function QualityLog({ userRole }: QualityLogProps) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Reporte_Calidad_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Reporte_Calidad_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

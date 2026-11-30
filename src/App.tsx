@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   LayoutDashboard, 
@@ -127,7 +127,20 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [darkMode, setDarkMode] = useState(false);
-  const [employeeDBId, setEmployeeDBId] = useState<string | null>(null);
+  const [employeeDBId, setEmployeeDBId] = useState<string | null>(() => {
+    try {
+      const backupStr = localStorage.getItem('quality_water_session_backup');
+      if (backupStr) {
+        const backup = JSON.parse(backupStr);
+        if (backup?.employeeDBId) return backup.employeeDBId;
+      }
+    } catch (_) {}
+    return null;
+  });
+  const employeeDBIdRef = useRef<string | null>(employeeDBId);
+  useEffect(() => {
+    employeeDBIdRef.current = employeeDBId;
+  }, [employeeDBId]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   // Backup sync effect
@@ -138,7 +151,8 @@ export default function App() {
           session,
           userRole,
           currentRoleView,
-          userName
+          userName,
+          employeeDBId
         }));
       } catch (_) {}
     } else if (session === null) {
@@ -146,7 +160,7 @@ export default function App() {
         localStorage.removeItem('quality_water_session_backup');
       } catch (_) {}
     }
-  }, [session, userRole, currentRoleView, userName]);
+  }, [session, userRole, currentRoleView, userName, employeeDBId]);
 
   useEffect(() => {
     try {
@@ -423,7 +437,7 @@ export default function App() {
         
         if (payload.eventType === 'DELETE') {
           // Si el registro eliminado coincide con nuestro auth_id o con nuestro id de DB
-          if (payload.old && (payload.old.auth_id === userId || payload.old.id === employeeDBId)) {
+          if (payload.old && (payload.old.auth_id === userId || (employeeDBIdRef.current && payload.old.id === employeeDBIdRef.current))) {
             console.warn('Tu cuenta ha sido eliminada por el administrador. Cerrando sesión forzadamente...');
             handleLogout();
           }
@@ -480,6 +494,11 @@ export default function App() {
                 setUserRole(backup.userRole);
                 setCurrentRoleView(backup.currentRoleView);
                 setUserName(backup.userName);
+                if (backup.employeeDBId) {
+                  setEmployeeDBId(backup.employeeDBId);
+                } else if (backup.session?.user?.id) {
+                  fetchUserRole(backup.session.user.id, backup.userName);
+                }
                 hasBackup = true;
               }
             } catch (_) {}
@@ -689,11 +708,13 @@ export default function App() {
         localStorage.removeItem('activeView');
         localStorage.removeItem('currentRoleView');
         localStorage.removeItem('quality_water_session_backup');
+        localStorage.removeItem('qw_session');
       } catch (_) {}
       setSession(null);
       setUserRole(null);
       setCurrentRoleView(null);
       setUserName(null);
+      setEmployeeDBId(null);
       setActiveView('lobby');
       setLoggingOut(false);
       console.log('Sesión cerrada exitosamente en local');
@@ -716,7 +737,7 @@ export default function App() {
         { id: 'metrics', label: 'Métricas', icon: TrendingUp },
         { id: 'attendance', label: 'Asistencia', icon: Clock },
         { id: 'cash_float', label: 'Cierre de Caja', icon: DollarSign },
-        { id: 'sales', label: 'Métricas', icon: History },
+        { id: 'sales', label: 'Historial de Ventas', icon: History },
         { id: 'customers', label: 'Clientes', icon: Users },
         { id: 'driver_sales', label: 'Empleados', icon: Truck },
         { id: 'employee_sales', label: 'Ventas por Empleado', icon: Award },

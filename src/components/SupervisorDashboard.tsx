@@ -662,7 +662,11 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
                       <tbody className="divide-y divide-slate-50 dark:divide-slate-800/40">
                         {closedShifts.map((record) => {
                           const loc = parseJsonObj(record.last_location);
-                          const session = loc.driver_session || loc.operator_session || loc;
+                          const session = (loc.operator_session?.cash_closed && !loc.driver_session?.cash_closed)
+                            ? loc.operator_session
+                            : (loc.driver_session?.cash_closed
+                                ? loc.driver_session
+                                : (loc.driver_session || loc.operator_session || loc));
                           
                           // Verificar si ya está verificado nuestro corte de caja
                           const isCashApproved = record.supervisor_cash_approved === true || loc.cash_approved === true || session.cash_approved === true;
@@ -670,7 +674,11 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
 
                           const cashFloat = Number(session.cash_float || 0);
                           const cashSales = Number(session.cash_sales_total || 0);
-                          const totalToDeliver = Number(session.cash_total_to_deliver || (cashFloat + cashSales));
+                          const recoveredLoans = Number(session.cash_recovered_loans || 0);
+                          const cashExpenses = Number(session.cash_expenses || 0);
+                          const totalToDeliver = session.cash_total_to_deliver !== undefined && session.cash_total_to_deliver !== null
+                            ? Number(session.cash_total_to_deliver)
+                            : Math.max(0, cashFloat + cashSales + recoveredLoans - cashExpenses);
                           const ordersCount = session.cash_orders_count || 0;
 
                           return (
@@ -679,7 +687,7 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
                               <td className="px-6 py-5">
                                 <div>
                                   <p className="font-black text-slate-800 dark:text-white text-xs italic">{record.user_name}</p>
-                                  <p className="text-[9px] text-indigo-500 font-extrabold uppercase mt-0.5">{record.user_role === 'operator' ? 'Fondo Planta' : 'Fondo Ruta'}</p>
+                                  <p className="text-[9px] text-indigo-500 font-extrabold uppercase mt-0.5">{(record.user_role === 'operator' || session === loc.operator_session) ? 'Fondo Planta' : 'Fondo Ruta'}</p>
                                   <p className="text-[8px] text-slate-400 font-bold mt-1 uppercase">Fecha: {record.work_date}</p>
                                 </div>
                               </td>
@@ -693,9 +701,21 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
 
                               {/* Ventas */}
                               <td className="px-6 py-5">
-                                <span className="font-mono text-xs font-black text-emerald-500">
-                                  +${cashSales.toFixed(2)}
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span className="font-mono text-xs font-black text-emerald-500 block">
+                                    +${cashSales.toFixed(2)}
+                                  </span>
+                                  {recoveredLoans > 0 && (
+                                    <span className="font-mono text-[9px] font-bold text-sky-500 block">
+                                      +${recoveredLoans.toFixed(2)} fiados
+                                    </span>
+                                  )}
+                                  {cashExpenses > 0 && (
+                                    <span className="font-mono text-[9px] font-bold text-rose-500 block">
+                                      -${cashExpenses.toFixed(2)} gastos
+                                    </span>
+                                  )}
+                                </div>
                               </td>
 
                               {/* Garrafones / Pedidos */}
@@ -703,9 +723,17 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
                                 {(() => {
                                   const trips = session.trips || loc.trips || [];
                                   const totalLoaded = trips.reduce((acc: number, t: any) => acc + (Number(t.loaded_qty) || 0), 0);
-                                  const totalSold = trips.reduce((acc: number, t: any) => acc + (Number(t.sold_qty) || 0), 0);
+                                  const totalSold = trips.reduce((acc: number, t: any) => acc + (Number(t.sold_qty) || 0) + (Number(t.sold_qty_pequeno) || 0), 0);
+                                  const totalBorrowed = trips.reduce((acc: number, t: any) => acc + (Number(t.borrowed_qty) || 0), 0);
                                   const totalUnsold = trips.reduce((acc: number, t: any) => acc + (Number(t.returned_unsold_qty) || 0), 0);
-                                  const totalEnRuta = trips.filter((t: any) => t.status === 'active').reduce((acc: number, t: any) => acc + Math.max(0, (Number(t.loaded_qty) || 0) - (Number(t.sold_qty) || 0)), 0);
+                                  const totalEnRuta = trips
+                                    .filter((t: any) => t.status === 'active')
+                                    .reduce((acc: number, t: any) => {
+                                      const loaded = Number(t.loaded_qty) || 0;
+                                      const sold = (Number(t.sold_qty) || 0) + (Number(t.sold_qty_pequeno) || 0);
+                                      const borrowed = Number(t.borrowed_qty) || 0;
+                                      return acc + Math.max(0, loaded - sold - borrowed);
+                                    }, 0);
 
                                   return (
                                     <div className="space-y-1">
@@ -716,6 +744,9 @@ export default function SupervisorDashboard({ userName, userRole, initialTab = '
                                         <div className="text-[9px] font-bold text-slate-500 space-y-0.5">
                                           <p className="uppercase">📦 Cargados: <strong className="text-slate-800 dark:text-slate-200">{totalLoaded}</strong></p>
                                           <p className="text-emerald-600 uppercase">🟢 Vendidos: <strong className="font-black">{totalSold}</strong></p>
+                                          {totalBorrowed > 0 && (
+                                            <p className="text-amber-600 uppercase">🪣 Prestados: <strong className="font-black">{totalBorrowed}</strong></p>
+                                          )}
                                           <p className="text-rose-500 uppercase">🔴 Sin Vender: <strong className="font-black">{totalUnsold}</strong> {totalEnRuta > 0 && <span className="text-[7.5px] text-sky-500">({totalEnRuta} en ruta)</span>}</p>
                                         </div>
                                       )}

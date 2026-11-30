@@ -306,7 +306,7 @@ export default function Attendance({ userRole, userName }: AttendanceProps) {
         subtitle: `Generado el ${new Date().toLocaleDateString('es-MX')} - Registros Oficiales`,
         columns,
         data,
-        filename: `Reporte_Asistencia_${new Date().toISOString().split('T')[0]}`
+        filename: `Reporte_Asistencia_${getLocalDateString()}`
       });
     } catch (e) {
       console.error(e);
@@ -343,7 +343,7 @@ export default function Attendance({ userRole, userName }: AttendanceProps) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Reporte_Asistencia_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `Reporte_Asistencia_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

@@ -313,8 +313,11 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
   // Statistics calculation including total garrafones
   const calculateStats = () => {
     const totalPurchases = selectedOrders.length;
-    const totalAmount = selectedOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
-    const avgTicket = totalPurchases > 0 ? totalAmount / totalPurchases : 0;
+    const revenueOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
+    const totalAmount = revenueOrders.reduce((sum, o) => sum + (Number(o.total_price) || 0), 0);
+    const avgTicket = revenueOrders.length > 0 ? totalAmount / revenueOrders.length : 0;
 
     // Garrafones count total
     const totalGarrafones = selectedOrders.reduce((sum, o) => {
@@ -367,8 +370,11 @@ export default function SalesHistoryEmployees({ userRole }: { userRole: string }
   // Grouped temporal data for Recharts
   const getTemporalData = () => {
     const groups: { [key: string]: number } = {};
-    selectedOrders.forEach(o => {
-      const day = o.created_at?.split('T')[0];
+    const chartOrders = statusFilter === 'pending_payment' || statusFilter === 'cancelled'
+      ? selectedOrders
+      : selectedOrders.filter(o => o.status !== 'pending_payment' && o.status !== 'cancelled');
+    chartOrders.forEach(o => {
+      const day = getLocalDateString(o.created_at);
       if (day) {
         groups[day] = (groups[day] || 0) + (Number(o.total_price) || 0);
       }

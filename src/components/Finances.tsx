@@ -279,7 +279,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   };
 
   const fetchTodayAttendance = async () => {
-    const todayStr = new Date().toLocaleDateString('en-CA');
+    const todayStr = getLocalDateString();
     const { data, error } = await supabase
       .from('daily_attendance')
       .select('*')
@@ -304,7 +304,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   const handleSaveTripEdit = async () => {
     if (!editingTrip) return;
     try {
-      const todayStr = new Date().toLocaleDateString('en-CA');
+      const todayStr = getLocalDateString();
       const totalQty = Number(editTripRosa) + Number(editTripAzul) + Number(editTripColor) + Number(editTripPequeno) + Number(editTripLavar);
 
       // 1. Fetch original attendance record
@@ -693,7 +693,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const dStr = s.created_at ? getLocalDateString(s.created_at) : '';
       const isToday = dStr === todayStr;
       const isPlant = isPlantSale(s);
-      return isToday && isPlant;
+      return isToday && isPlant && !isUnpaidLoan(s);
     });
 
     const totalRevenue = plantSales.reduce((acc, s) => acc + Number(s.total_price || s.amount || 0), 0);
@@ -785,35 +785,69 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         return;
       }
 
+      const nowIso = new Date().toISOString();
+      const todayIso = getLocalDateString();
+      const todayMx = new Date().toLocaleDateString('es-MX');
+      const collectorName = userName || (userRole === 'operator' ? 'Mostrador' : 'Administrador');
+
       for (const order of debtOrders) {
         if (remainingPayment <= 0) break;
 
         const orderTotal = Number(order.total_price || 0);
 
         if (remainingPayment >= orderTotal) {
-          const { error } = await supabase
+          const updatedItems = `${order.items} [ADEUDO LIQUIDADO] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]`;
+          const fullRes = await supabase
             .from('orders')
             .update({
               status: 'delivered',
-              items: `${order.items} [ADEUDO LIQUIDADO]`
+              payment_method: 'cash',
+              borrowed_paid: true,
+              borrowed_status: 'paid',
+              borrowed_paid_at: nowIso,
+              items: updatedItems
             })
             .eq('id', order.id);
-          
-          if (error) throw error;
+
+          if (fullRes.error) {
+            const { error: fallbackErr } = await supabase
+              .from('orders')
+              .update({
+                status: 'delivered',
+                items: updatedItems
+              })
+              .eq('id', order.id);
+            if (fallbackErr) throw fallbackErr;
+          }
           remainingPayment -= orderTotal;
         } else {
-          const { error: updateErr } = await supabase
+          const updatedItems = `${order.items} [ADEUDO PARCIALMENTE RECAUDADO: $${remainingPayment}] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]`;
+          const fullPartialRes = await supabase
             .from('orders')
             .update({
               status: 'delivered',
               total_price: remainingPayment,
-              items: `${order.items} [ADEUDO PARCIALMENTE RECAUDADO]`
+              payment_method: 'cash',
+              borrowed_paid: true,
+              borrowed_status: 'paid',
+              borrowed_paid_at: nowIso,
+              items: updatedItems
             })
             .eq('id', order.id);
-            
-          if (updateErr) throw updateErr;
 
-          const remainder = orderTotal - remainingPayment;
+          if (fullPartialRes.error) {
+            const { error: updateErr } = await supabase
+              .from('orders')
+              .update({
+                status: 'delivered',
+                total_price: remainingPayment,
+                items: updatedItems
+              })
+              .eq('id', order.id);
+            if (updateErr) throw updateErr;
+          }
+
+          const remainder = Number((orderTotal - remainingPayment).toFixed(2));
           const { error: insertErr } = await supabase
             .from('orders')
             .insert([
@@ -826,7 +860,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                 source: order.source || 'pos',
                 assigned_to: order.assigned_to,
                 assigned_to_name: order.assigned_to_name,
-                created_at: new Date().toISOString()
+                created_at: nowIso
               }
             ]);
 
@@ -950,15 +984,26 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       
       if (!error && data) {
         if (userRole === 'operator') {
-          const operatorSales = data.filter((s: any) => 
-            s.source === 'pos' || 
-            s.source === 'local' ||
-            s.source === 'whatsapp' ||
-            (s.address && s.address.includes(' | Planta')) ||
-            !s.assigned_to_name ||
-            s.assigned_to_name.includes('Mostrador') ||
-            s.assigned_to_name.includes('Planta')
-          );
+          const operatorSales = data.filter((s: any) => {
+            const assignedLower = String(s.assigned_to_name || '').toLowerCase();
+            const addrLower = String(s.address || '').toLowerCase();
+            const isAssignedToFieldDriver =
+              !!assignedLower &&
+              !assignedLower.includes('mostrador') &&
+              !assignedLower.includes('planta') &&
+              !assignedLower.includes('whatsapp') &&
+              !(userName && namesMatch(s.assigned_to_name, userName));
+            if (isAssignedToFieldDriver && !addrLower.includes(' | planta')) return false;
+            return (
+              s.source === 'pos' ||
+              s.source === 'local' ||
+              s.source === 'whatsapp' ||
+              addrLower.includes(' | planta') ||
+              !s.assigned_to_name ||
+              assignedLower.includes('mostrador') ||
+              assignedLower.includes('planta')
+            );
+          });
           setSalesList(operatorSales);
         } else {
           setSalesList(data);
@@ -1376,7 +1421,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `${filename}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1410,7 +1455,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `${filename}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1444,7 +1489,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.setAttribute('download', `${filename}_${getLocalDateString()}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1593,7 +1638,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `${filename}_${getLocalDateString()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
