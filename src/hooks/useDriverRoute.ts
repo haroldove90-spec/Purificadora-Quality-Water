@@ -23,7 +23,7 @@ export function useDriverRoute(driverId: string | undefined) {
           event: 'UPDATE',
           schema: 'public',
           table: 'orders',
-          filter: `driver_id=eq.${driverId}`
+          filter: `assigned_to=eq.${driverId}`
         },
         (payload) => {
           const updatedOrder = payload.new as Order;

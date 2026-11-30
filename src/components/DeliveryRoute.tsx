@@ -157,7 +157,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       const { data, error } = await supabase
         .from('orders')
         .select('*')
-        .in('status', ['assigned', 'pending', 'delivered', 'pickup_assigned', 'pickup_confirmed']) 
+        .in('status', ['assigned', 'pending', 'delivered', 'pickup_assigned', 'pickup_pending', 'pickup_confirmed', 'pending_payment']) 
         .or(`status.in.(assigned,pending,pickup_assigned,pickup_pending),created_at.gte.${twoDaysAgoIso}`)
         .order('created_at', { ascending: false });
 
@@ -1098,7 +1098,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
   twoDaysAgo.setHours(0, 0, 0, 0);
 
   const completedDeliveries = driverDeliveries.filter(d => {
-    if (d.status !== 'delivered' && d.status !== 'pickup_confirmed') return false;
+    if (d.status !== 'delivered' && d.status !== 'pickup_confirmed' && d.status !== 'pending_payment') return false;
     // Driver history limited strictly to the last 2 days
     const createdDate = new Date(d.created_at || d.updated_at || Date.now());
     return createdDate >= twoDaysAgo;

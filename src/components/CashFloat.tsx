@@ -662,7 +662,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             .upsert(
               {
                 ...(existing || {}),
-                user_name: employeeName,
+                user_name: existing?.user_name || employeeName,
                 work_date: today,
                 last_location: updatedLocation
               },
@@ -1511,16 +1511,18 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
         );
 
         if (confirmOption) {
-          // Liquidar/Cerrar el viaje previo automáticamente
-          const prevSold = Number(activeTrip.sold_qty) || 0;
+          // Liquidar/Cerrar el viaje previo descontando vendidos (regulares + pequeños) y prestados
+          const prevSoldRegular = Number(activeTrip.sold_qty) || 0;
+          const prevSoldSmall = Number(activeTrip.sold_qty_pequeno) || 0;
+          const prevBorrowed = Number(activeTrip.borrowed_qty) || 0;
           const prevLoaded = Number(activeTrip.loaded_qty) || 0;
-          const prevUnsold = Math.max(0, prevLoaded - prevSold);
+          const prevUnsold = Math.max(0, prevLoaded - prevSoldRegular - prevSoldSmall - prevBorrowed);
           updatedTrips[activeTripIndex] = {
             ...activeTrip,
             status: 'closed',
             closed_at: new Date().toISOString(),
-            returned_unsold_qty: activeTrip.returned_unsold_qty !== undefined ? activeTrip.returned_unsold_qty : prevUnsold,
-            returned_empty_qty: activeTrip.returned_empty_qty !== undefined ? activeTrip.returned_empty_qty : prevSold
+            returned_unsold_qty: activeTrip.returned_unsold_qty > 0 ? activeTrip.returned_unsold_qty : prevUnsold,
+            returned_empty_qty: activeTrip.returned_empty_qty > 0 ? activeTrip.returned_empty_qty : (prevSoldRegular + prevSoldSmall)
           };
         }
       }
@@ -1642,8 +1644,15 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       
       const updatedTrips = trips.map((t: any) => {
         if (t.id === tripId) {
-          const sold = Math.max(0, t.loaded_qty - Number(unsoldQty));
-          const soldPequeno = Math.max(0, (t.loaded_qty_pequeno || 0) - Number(unsoldPequenoQty));
+          const loadedPequeno = Number(t.loaded_qty_pequeno) || 0;
+          const loadedRegular = Math.max(0, (Number(t.loaded_qty) || 0) - loadedPequeno);
+          const borrowedPequeno = Number(t.borrowed_qty_pequeno) || 0;
+          const borrowedRegular = t.borrowed_qty_regular !== undefined
+            ? (Number(t.borrowed_qty_regular) || 0)
+            : Math.max(0, (Number(t.borrowed_qty) || 0) - borrowedPequeno);
+
+          const sold = Math.max(0, loadedRegular - Number(unsoldQty) - borrowedRegular);
+          const soldPequeno = Math.max(0, loadedPequeno - Number(unsoldPequenoQty) - borrowedPequeno);
           return {
             ...t,
             returned_unsold_qty: Number(unsoldQty),
