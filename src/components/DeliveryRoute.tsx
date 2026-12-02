@@ -239,11 +239,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
   const currentDelivery = deliveries.find(d => d.id === selectedDelivery);
 
   const isCollectingExistingLoan = Boolean(
-    currentDelivery && (
-      currentDelivery.status === 'pending_payment' ||
-      currentDelivery.is_borrowed === true ||
-      currentDelivery.payment_method === 'Garrafones Prestados'
-    )
+    currentDelivery && currentDelivery.status === 'pending_payment'
   );
 
   const [products, setProducts] = useState<any[]>([]);
@@ -278,8 +274,17 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       setDeliveryTotal(currentDelivery.total_price || 0);
       setIsDebt(false);
       setIsGift(false);
-      setIsBorrowed(false);
-      setPaymentMethodType('cash');
+      const isPendingDelivery = currentDelivery.status !== 'pending_payment';
+      const preselectedBorrowed = isPendingDelivery && Boolean(
+        currentDelivery.is_borrowed === true ||
+        currentDelivery.payment_method === 'Garrafones Prestados'
+      );
+      const preselectedTransfer = isPendingDelivery && (
+        String(currentDelivery.payment_method || '').toLowerCase() === 'transfer' ||
+        String(currentDelivery.items || '').toLowerCase().includes('transferencia')
+      );
+      setIsBorrowed(preselectedBorrowed);
+      setPaymentMethodType(preselectedTransfer ? 'transfer' : 'cash');
       setTransferReference('');
       setAmountPaidToday(0);
       setSoldRosa(0);

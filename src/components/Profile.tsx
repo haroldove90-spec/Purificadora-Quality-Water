@@ -22,7 +22,11 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 
-export default function Profile() {
+interface ProfileProps {
+  onNameUpdated?: (newName: string) => void;
+}
+
+export default function Profile({ onNameUpdated }: ProfileProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
@@ -73,18 +77,29 @@ export default function Profile() {
           setEmail(data.email || session.user.email || '');
         } else {
           // Autocreate logic for missing records
-          const newRecord = {
+          const newRecord: Record<string, any> = {
             auth_id: session.user.id,
             name: session.user.user_metadata?.full_name || 'Nuevo Usuario',
             email: session.user.email,
+            phone: session.user.user_metadata?.phone || '',
             role: session.user.user_metadata?.role || 'client'
           };
           
-          const { data: created } = await supabase
+          let { data: created, error: createErr } = await supabase
             .from('employees')
             .insert([newRecord])
             .select()
             .single();
+
+          if (createErr && (createErr.code === '42703' || createErr.code === 'PGRST204' || createErr.message?.toLowerCase().includes('column'))) {
+            const { phone: _omitPhone, ...minimalRecord } = newRecord;
+            const retryRes = await supabase
+              .from('employees')
+              .insert([minimalRecord])
+              .select()
+              .single();
+            created = retryRes.data;
+          }
             
           if (created) {
             setUser(created);
@@ -120,6 +135,9 @@ export default function Profile() {
       } else {
         setMessage({ type: 'success', text: 'Perfil actualizado correctamente' });
         setEditMode(false);
+        if (name.trim()) {
+          onNameUpdated?.(name.trim());
+        }
         await fetchProfile();
       }
     } catch (err: any) {

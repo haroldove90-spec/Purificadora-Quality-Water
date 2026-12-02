@@ -105,6 +105,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   const [debtCustomer, setDebtCustomer] = useState<any | null>(null);
   const [showDebtModal, setShowDebtModal] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState<number>(0);
+  const [debtPaymentMethod, setDebtPaymentMethod] = useState<'cash' | 'transfer' | 'card'>('cash');
   const [processingPayment, setProcessingPayment] = useState(false);
 
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
@@ -777,7 +778,8 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
     setProcessingPayment(true);
     try {
       const debtOrders = getCustomerDebtOrders(debtCustomer.name);
-      let remainingPayment = Number(paymentAmount);
+      const totalPaidNow = Number(paymentAmount);
+      let remainingPayment = totalPaidNow;
       
       if (remainingPayment <= 0) {
         alert('Por favor introduce un monto de pago válido.');
@@ -789,6 +791,12 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       const todayIso = getLocalDateString();
       const todayMx = new Date().toLocaleDateString('es-MX');
       const collectorName = userName || (userRole === 'operator' ? 'Mostrador' : 'Administrador');
+      const pmValue = debtPaymentMethod;
+      const methodTag = pmValue === 'transfer'
+        ? '[MÉTODO DE PAGO: TRANSFERENCIA] [payment_method: transfer]'
+        : pmValue === 'card'
+          ? '[MÉTODO DE PAGO: TARJETA]'
+          : '(EFECTIVO)';
 
       for (const order of debtOrders) {
         if (remainingPayment <= 0) break;
@@ -796,15 +804,16 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         const orderTotal = Number(order.total_price || 0);
 
         if (remainingPayment >= orderTotal) {
-          const updatedItems = `${order.items} [ADEUDO LIQUIDADO] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]`;
+          const updatedItems = `${order.items} [ADEUDO LIQUIDADO] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}] ${methodTag}`;
           const fullRes = await supabase
             .from('orders')
             .update({
               status: 'delivered',
-              payment_method: 'cash',
+              payment_method: pmValue,
               borrowed_paid: true,
               borrowed_status: 'paid',
               borrowed_paid_at: nowIso,
+              ...(pmValue === 'transfer' ? { transfer_validated: false } : {}),
               items: updatedItems
             })
             .eq('id', order.id);
@@ -821,16 +830,17 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
           }
           remainingPayment -= orderTotal;
         } else {
-          const updatedItems = `${order.items} [ADEUDO PARCIALMENTE RECAUDADO: $${remainingPayment}] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]`;
+          const updatedItems = `${order.items} [ADEUDO PARCIALMENTE RECAUDADO: $${remainingPayment}] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}] ${methodTag}`;
           const fullPartialRes = await supabase
             .from('orders')
             .update({
               status: 'delivered',
               total_price: remainingPayment,
-              payment_method: 'cash',
+              payment_method: pmValue,
               borrowed_paid: true,
               borrowed_status: 'paid',
               borrowed_paid_at: nowIso,
+              ...(pmValue === 'transfer' ? { transfer_validated: false } : {}),
               items: updatedItems
             })
             .eq('id', order.id);
@@ -848,21 +858,28 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
           }
 
           const remainder = Number((orderTotal - remainingPayment).toFixed(2));
-          const { error: insertErr } = await supabase
+          const remainderPayload: Record<string, any> = {
+            customer_name: order.customer_name,
+            address: order.address,
+            items: `${order.items} [SALDO RESTANTE DEL ADEUDO]`,
+            total_price: remainder,
+            status: 'pending_payment',
+            source: order.source || 'pos',
+            payment_method: 'cash',
+            assigned_to: order.assigned_to || null,
+            assigned_to_name: order.assigned_to_name || collectorName,
+            created_at: nowIso
+          };
+
+          let { error: insertErr } = await supabase
             .from('orders')
-            .insert([
-              {
-                customer_name: order.customer_name,
-                address: order.address,
-                items: `${order.items} [SALDO RESTANTE DEL ADEUDO]`,
-                total_price: remainder,
-                status: 'pending_payment',
-                source: order.source || 'pos',
-                assigned_to: order.assigned_to,
-                assigned_to_name: order.assigned_to_name,
-                created_at: nowIso
-              }
-            ]);
+            .insert([remainderPayload]);
+
+          if (insertErr && (insertErr.code === '42703' || insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column') || insertErr.message?.toLowerCase().includes('uuid'))) {
+            const { payment_method: _pm, assigned_to: _at, ...minimalRemainder } = remainderPayload;
+            const retryRes = await supabase.from('orders').insert([minimalRemainder]);
+            insertErr = retryRes.error;
+          }
 
           if (insertErr) throw insertErr;
           
@@ -870,8 +887,21 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
         }
       }
 
+      try {
+        await supabase.from('notifications_log').insert([{
+          title: '💵 Adeudo Cobrado en Finanzas',
+          message: `${collectorName} registró cobro de $${totalPaidNow.toFixed(2)} (${pmValue === 'transfer' ? 'Transferencia' : pmValue === 'card' ? 'Tarjeta' : 'Efectivo'}) del cliente ${debtCustomer.name}.`,
+          type: 'order',
+          user_role: 'admin',
+          is_read: false
+        }]);
+      } catch (notifErr) {
+        console.warn('No se pudo notificar cobro en Finanzas:', notifErr);
+      }
+
       alert('¡Pago registrado con éxito! El saldo del cliente ha sido actualizado en el historial.');
       await fetchSales();
+      setDebtPaymentMethod('cash');
       setShowDebtModal(false);
       setDebtCustomer(null);
     } catch (err: any) {
@@ -3949,6 +3979,32 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                       No hay historial pendiente de cobro.
                     </div>
                   )}
+                </div>
+
+                <div className="space-y-2 text-left">
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">
+                    Método de Pago del Cobro:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'cash', label: 'Efectivo' },
+                      { id: 'transfer', label: 'Transferencia' },
+                      { id: 'card', label: 'Tarjeta' }
+                    ].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDebtPaymentMethod(opt.id as 'cash' | 'transfer' | 'card')}
+                        className={`py-2.5 px-2 rounded-2xl text-[10px] font-black uppercase tracking-wider border transition-all ${
+                          debtPaymentMethod === opt.id
+                            ? 'bg-sky-500 text-white border-sky-500 shadow-md shadow-sky-500/20'
+                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="space-y-2 text-left">

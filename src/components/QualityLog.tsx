@@ -9,9 +9,10 @@ import { getLocalDateString } from '../utils/nameHelper';
 
 interface QualityLogProps {
   userRole?: 'admin' | 'operator' | 'driver' | 'client' | 'supervisor' | string | null;
+  userName?: string | null;
 }
 
-export default function QualityLog({ userRole }: QualityLogProps) {
+export default function QualityLog({ userRole, userName }: QualityLogProps) {
   const { handleSaveQualityLog, fetchQualityHistory, loading: isSaving } = useQualityEngine();
   const [dbLogs, setDbLogs] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
@@ -188,21 +189,46 @@ export default function QualityLog({ userRole }: QualityLogProps) {
     }
   };
 
-  // Mock de sesión local
+  // Sesión real del usuario autenticado
   const [session, setSession] = useState({
-    user_id: '0000000-0000-0000-0000-000000000000',
-    user_name: 'Supervisor Planta'
+    user_id: '',
+    user_name: userName || 'Operador Planta'
   });
 
   useEffect(() => {
-    const saved = localStorage.getItem('qw_session');
-    if (saved) {
-      try {
-        const s = JSON.parse(saved);
-        setSession({ user_id: s.user_id, user_name: s.user_name });
-      } catch (e) {}
-    }
-    
+    let active = true;
+    const resolveSession = async () => {
+      let resolvedId = '';
+      let resolvedName = userName || '';
+
+      const saved = localStorage.getItem('qw_session');
+      if (saved) {
+        try {
+          const s = JSON.parse(saved);
+          if (s.user_id && !String(s.user_id).startsWith('0000000')) resolvedId = s.user_id;
+          if (!resolvedName && s.user_name && s.user_name !== 'Empleado Demo') resolvedName = s.user_name;
+        } catch (_) {}
+      }
+
+      if (!resolvedId || !resolvedName) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.user) {
+            if (!resolvedId) resolvedId = data.session.user.id;
+            if (!resolvedName) resolvedName = data.session.user.user_metadata?.full_name || data.session.user.email || 'Operador Planta';
+          }
+        } catch (_) {}
+      }
+
+      if (active) {
+        setSession({
+          user_id: resolvedId || '00000000-0000-0000-0000-000000000000',
+          user_name: resolvedName || 'Operador Planta'
+        });
+      }
+    };
+
+    resolveSession();
     loadHistory();
 
     // Suscripción Realtime para actualizar la tabla histórica automáticamente
@@ -214,9 +240,10 @@ export default function QualityLog({ userRole }: QualityLogProps) {
       .subscribe();
 
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [userName]);
 
   const loadHistory = async () => {
     const res = await fetchQualityHistory();

@@ -120,12 +120,14 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
       if (error) throw error;
       if (data) {
         if (userRole === 'operator') {
-          // Mostrar pedidos de planta, mostrador, teléfono y WhatsApp gestionados desde planta/despacho
+          // Mostrar pedidos de planta, mostrador, teléfono, WhatsApp y los tomados en ruta por choferes
           const operatorOrders = data.filter((o: any) => 
             o.source === 'pos' || 
             o.source === 'local' ||
             o.source === 'whatsapp' ||
             o.source === 'phone' ||
+            o.source === 'route_driver' ||
+            o.source === 'route' ||
             (o.address && o.address.includes(' | Planta'))
           );
           setOrders(operatorOrders);

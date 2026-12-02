@@ -321,8 +321,6 @@ export function useRealtimeNotifications(userRole: string | null) {
       .subscribe();
 
     // 2. Escuchar Broadcast de Asistencia en un canal separado (Staff Monitor)
-    const broadcastChannel = supabase.channel(`staff_bcast_${Math.random().toString(36).slice(2, 10)}`);
-    
     const sharedBroadcast = supabase.channel('asistencias_en_vivo');
     sharedBroadcast
       .on('broadcast', { event: 'attendance_event' }, (payload) => {

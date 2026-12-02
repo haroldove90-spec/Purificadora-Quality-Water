@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import Inventory from './components/Inventory';
-import WhatsAppChat from './components/WhatsAppChat';
 import Finances from './components/Finances';
 import DeliveryRoute from './components/DeliveryRoute';
 import Profile from './components/Profile';
@@ -585,24 +584,23 @@ export default function App() {
         
         // Normalización de roles (Español -> English Interno)
         if (role === 'planta' || role === 'operador') role = 'operator';
-        if (role === 'repartidor' || role === 'chofer' || role === 'client') role = 'driver';
+        if (role === 'repartidor' || role === 'chofer') role = 'driver';
+        if (role === 'cliente') role = 'client';
         if (role === 'administrador') role = 'admin';
         if (role === 'supervisor' || role === 'super') role = 'supervisor';
         
         setUserRole(role as any);
         
-        // Mantener la vista de rol seleccionada previamente por el usuario solo si es admin o supervisor
+        // Mantener la vista de rol seleccionada previamente EXCLUSIVAMENTE para administradores reales
         const savedRoleView = localStorage.getItem('currentRoleView');
-        const finalRoleView = (role === 'driver') 
-          ? 'driver' 
-          : ((savedRoleView && ['admin', 'operator', 'driver', 'client', 'supervisor'].includes(savedRoleView))
-            ? (savedRoleView as any)
-            : (role as any));
+        const finalRoleView = (role === 'admin' && savedRoleView && ['admin', 'operator', 'driver', 'client', 'supervisor'].includes(savedRoleView))
+          ? (savedRoleView as any)
+          : (role as any);
           
         setCurrentRoleView(finalRoleView);
         setUserName(normalizeEmployeeName(data.name));
         
-        // Cambio de vista inmediato respetando la selección previa de localStorage
+        // Cambio de vista inmediato respetando la selección previa de localStorage y permisos del rol
         const savedActiveView = localStorage.getItem('activeView');
         const allowedDriverViews = [...driverEnabledModules, 'profile'];
         const defaultDriverView = (driverEnabledModules[0] as View) || 'profile';
@@ -613,6 +611,8 @@ export default function App() {
           } else {
             setActiveView(defaultDriverView);
           }
+        } else if (finalRoleView === 'client') {
+          setActiveView(savedActiveView === 'profile' ? 'profile' : 'client_status');
         } else if (savedActiveView && savedActiveView !== 'lobby') {
           setActiveView(savedActiveView as View);
         } else if (activeView === 'lobby') {
@@ -621,6 +621,7 @@ export default function App() {
             case 'operator': setActiveView('pos'); break;
             case 'driver': setActiveView(defaultDriverView); break;
             case 'supervisor': setActiveView('supervisor_attendance'); break;
+            case 'client': setActiveView('client_status'); break;
             default: setActiveView(defaultDriverView);
           }
         }
@@ -1093,7 +1094,7 @@ export default function App() {
                  activeView === 'plant_cut' ? <Finances initialTab="plant_cut" userRole={currentRoleView} userName={userName} /> :
                  activeView === 'attendance' ? <Attendance userRole={currentRoleView} userName={userName} /> :
                  activeView === 'cash_float' ? <CashFloat userRole={currentRoleView} userName={userName} /> :
-                 activeView === 'quality' ? <QualityLog userRole={currentRoleView} /> :
+                 activeView === 'quality' ? <QualityLog userRole={currentRoleView} userName={userName} /> :
                  activeView === 'route' ? <DeliveryRoute userRole={currentRoleView} userName={userName} /> :
                  activeView === 'client_status' ? <ClientStatus userRole={currentRoleView} userName={userName} /> :
                  activeView === 'notifications' ? <Notifications userRole={currentRoleView} /> :
@@ -1104,7 +1105,7 @@ export default function App() {
                  activeView === 'transfer_sales' ? <TransferSales userRole={currentRoleView || 'admin'} userName={userName} /> :
                  activeView === 'driver_permissions' ? <DriverPermissions /> :
                  activeView === 'backup' ? <BackupManager /> :
-                 <Profile />}
+                 <Profile onNameUpdated={(newName) => setUserName(normalizeEmployeeName(newName))} />}
                 </ErrorBoundary>
               </motion.div>
             </AnimatePresence>

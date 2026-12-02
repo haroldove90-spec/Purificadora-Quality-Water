@@ -249,9 +249,12 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       const activeTrip = trips[activeTripIndex];
       const loadedPequeno = Number(activeTrip.loaded_qty_pequeno || 0);
       const loadedLarge = Math.max(0, Number(activeTrip.loaded_qty || 0) - loadedPequeno);
-      const borrowedQty = Number(activeTrip.borrowed_qty || 0);
-      const sold = Math.max(0, loadedLarge - Number(closeTripUnsold) - borrowedQty);
-      const soldPequeno = Math.max(0, loadedPequeno - Number(closeTripUnsoldPequeno));
+      const borrowedPequeno = Number(activeTrip.borrowed_qty_pequeno || 0);
+      const borrowedRegular = activeTrip.borrowed_qty_regular !== undefined
+        ? Number(activeTrip.borrowed_qty_regular || 0)
+        : Math.max(0, Number(activeTrip.borrowed_qty || 0) - borrowedPequeno);
+      const sold = Math.max(0, loadedLarge - Number(closeTripUnsold) - borrowedRegular);
+      const soldPequeno = Math.max(0, loadedPequeno - Number(closeTripUnsoldPequeno) - borrowedPequeno);
       
       const updatedTrip = {
         ...activeTrip,
@@ -414,6 +417,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       if (activeTrip) {
         if (isBorrowedDelivery) {
           activeTrip.borrowed_qty = (Number(activeTrip.borrowed_qty) || 0) + totalRegularGarrafonesSold + totalSmallGarrafonesSold;
+          activeTrip.borrowed_qty_regular = (Number(activeTrip.borrowed_qty_regular) || 0) + totalRegularGarrafonesSold;
+          activeTrip.borrowed_qty_pequeno = (Number(activeTrip.borrowed_qty_pequeno) || 0) + totalSmallGarrafonesSold;
         } else {
           activeTrip.sold_qty = (Number(activeTrip.sold_qty) || 0) + totalRegularGarrafonesSold;
           activeTrip.sold_qty_pequeno = (Number(activeTrip.sold_qty_pequeno) || 0) + totalSmallGarrafonesSold;
@@ -433,6 +438,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
           sold_qty: isBorrowedDelivery ? 0 : totalRegularGarrafonesSold,
           sold_qty_pequeno: isBorrowedDelivery ? 0 : totalSmallGarrafonesSold,
           borrowed_qty: isBorrowedDelivery ? (totalRegularGarrafonesSold + totalSmallGarrafonesSold) : 0,
+          borrowed_qty_regular: isBorrowedDelivery ? totalRegularGarrafonesSold : 0,
+          borrowed_qty_pequeno: isBorrowedDelivery ? totalSmallGarrafonesSold : 0,
           status: 'active',
           loaded_at: new Date().toISOString()
         };
