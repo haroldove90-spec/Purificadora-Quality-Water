@@ -638,15 +638,21 @@ export default function App() {
 
         // If newly created, let's auto-create the employees row so they persist properly
         console.log('Autocreando registro de empleado para nueva cuenta de auth...');
-        const newRecord = {
+        const newRecord: Record<string, any> = {
           auth_id: userId,
           name: normalizeEmployeeName(session?.user?.user_metadata?.full_name || defaultName || 'Nuevo Registro'),
           email: session?.user?.email,
+          phone: session?.user?.user_metadata?.phone || '',
           role: session?.user?.user_metadata?.role || 'driver',
           status: 'active'
         };
 
-        const { error: insError } = await supabase.from('employees').insert([newRecord]);
+        let { error: insError } = await supabase.from('employees').insert([newRecord]);
+        if (insError && (insError.code === '42703' || insError.code === 'PGRST204' || insError.message?.toLowerCase().includes('column'))) {
+          const { phone: _omitPhone, ...minimalRecord } = newRecord;
+          const retryRes = await supabase.from('employees').insert([minimalRecord]);
+          insError = retryRes.error;
+        }
         if (!insError) {
           // Retry fetching
           setTimeout(() => fetchUserRole(userId, defaultName), 1000);

@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Loader2,
   AlertCircle,
+  CheckCircle2,
   Eye,
   EyeOff
 } from 'lucide-react';
@@ -71,6 +72,7 @@ export default function Lobby({ onSelectRole }: LobbyProps) {
     e.preventDefault();
     setLoading(true);
     setError(null);
+    setMessage(null);
 
     try {
       if (authMode === 'login') {
@@ -105,7 +107,12 @@ export default function Lobby({ onSelectRole }: LobbyProps) {
         }
 
         if (data.user) {
-          setMessage({ type: 'success', text: '¡Cuenta creada con éxito! Iniciando sesión...' });
+          setMessage({
+            type: 'success',
+            text: data.session
+              ? '¡Cuenta creada con éxito! Iniciando sesión...'
+              : '¡Cuenta creada con éxito! Revisa tu correo electrónico para confirmar tu cuenta y poder iniciar sesión.'
+          });
         }
       }
     } catch (err: any) {
@@ -168,9 +175,6 @@ export default function Lobby({ onSelectRole }: LobbyProps) {
                         >
                           <r.icon size={18} className="mb-1" />
                           <span className="text-[10px] font-black uppercase tracking-tight">{r.label}</span>
-                          {r.id === 'supervisor' && (
-                            <span className="text-[7px] text-amber-500 font-extrabold animate-pulse mt-0.5 leading-none">PROX</span>
-                          )}
                         </button>
                       );
                     })}
@@ -247,8 +251,23 @@ export default function Lobby({ onSelectRole }: LobbyProps) {
 
             {error && (
               <div className="p-4 bg-rose-50 border border-rose-100 rounded-2xl flex items-center gap-3 text-rose-600 text-xs font-bold animate-shake">
-                <AlertCircle size={16} />
-                {error}
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {message && (
+              <div className={`p-4 rounded-2xl flex items-center gap-3 text-xs font-bold border ${
+                message.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-rose-50 border-rose-100 text-rose-600'
+              }`}>
+                {message.type === 'success' ? (
+                  <CheckCircle2 size={16} className="shrink-0" />
+                ) : (
+                  <AlertCircle size={16} className="shrink-0" />
+                )}
+                <span>{message.text}</span>
               </div>
             )}
 
@@ -263,7 +282,11 @@ export default function Lobby({ onSelectRole }: LobbyProps) {
 
           <div className="mt-8 text-center">
             <button 
-              onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
+              onClick={() => {
+                setAuthMode(authMode === 'login' ? 'register' : 'login');
+                setError(null);
+                setMessage(null);
+              }}
               className="text-xs font-black text-slate-400 uppercase tracking-widest hover:text-sky-500 transition-colors"
             >
               {authMode === 'login' ? '¿No tienes cuenta? Regístrate' : '¿Ya tienes cuenta? Inicia Sesión'}

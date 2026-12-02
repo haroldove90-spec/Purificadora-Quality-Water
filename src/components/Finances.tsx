@@ -520,7 +520,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   };
 
   const calculateTotalCustomers = () => {
-    return customersList.length || CLIENT_MANAGEMENT.length;
+    return customersList.length;
   };
 
   const getDynamicSalesData = () => {
@@ -883,7 +883,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   };
 
   const getFilteredCustomers = () => {
-    let list = customersList.length > 0 ? customersList : CLIENT_MANAGEMENT;
+    let list = customersList;
     if (customerFilter.trim()) {
       const q = norm(customerFilter);
       list = list.filter(c => 
@@ -1244,13 +1244,11 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       } else if (activeTab === 'customers') {
         filename = 'Directorio_Clientes';
         columns = ['Nombre', 'Zona', 'Nivel', 'Pedidos'];
-        const list = customersList.length > 0 ? customersList : CLIENT_MANAGEMENT;
-        data = list.map(c => [c.name, c.address || c.neighborhood, c.tier, c.totalOrders || '0']);
+        data = customersList.map(c => [c.name, c.address || c.neighborhood || '-', c.tier || 'Regular', c.totalOrders || '0']);
       } else if (activeTab === 'driver_sales') {
         filename = 'Directorio_Empleados';
         columns = ['Nombre', 'Rol', 'Teléfono', 'Estatus'];
-        const list = employeesList.length > 0 ? employeesList : SELLER_PERFORMANCE;
-        data = list.map(e => [e.name, e.role, e.phone || '-', e.status || 'active']);
+        data = employeesList.map(e => [e.name, e.role, e.phone || '-', e.status || 'active']);
       } else if (activeTab === 'employee_sales') {
         filename = 'Reporte_Ventas_Por_Empleado';
         columns = ['Nombre', 'Rol / Puesto', 'Total Pedidos', 'Monto Total Ventas'];
@@ -1328,13 +1326,11 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       } else if (activeTab === 'customers') {
         filename = 'Directorio_Clientes';
         columns = ['Nombre', 'Zona/Dirección', 'Nivel', 'Pedidos'];
-        const list = customersList.length > 0 ? customersList : CLIENT_MANAGEMENT;
-        data = list.map(c => [c.name, c.address || c.neighborhood, c.tier, c.totalOrders || '0']);
+        data = customersList.map(c => [c.name, c.address || c.neighborhood || '-', c.tier || 'Regular', c.totalOrders || '0']);
       } else if (activeTab === 'driver_sales') {
         filename = 'Directorio_Empleados';
         columns = ['Nombre', 'Rol', 'Teléfono', 'Estatus'];
-        const list = employeesList.length > 0 ? employeesList : SELLER_PERFORMANCE;
-        data = list.map(e => [e.name, e.role, e.phone || '-', e.status || 'active']);
+        data = employeesList.map(e => [e.name, e.role, e.phone || '-', e.status || 'active']);
       } else if (activeTab === 'employee_sales') {
         filename = 'Reporte_Ventas_Por_Empleado';
         columns = ['Nombre', 'Rol / Puesto', 'Total Pedidos', 'Monto Total Ventas'];
@@ -3303,29 +3299,15 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                             </div>
                           </td>
                         </tr>
-                      )) : SELLER_PERFORMANCE.map((emp, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50 transition-colors opacity-50 italic">
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-400 flex items-center justify-center font-black text-xs italic">
-                                ?
-                              </div>
-                              <div>
-                                <p className="font-black text-slate-400 text-sm whitespace-nowrap">{emp.name} (Demo)</p>
-                                <p className="text-[10px] text-slate-300 font-bold uppercase tracking-tight">Vendedor</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-xs font-black text-slate-300">55 XXXX XXXX</td>
-                          <td className="px-6 py-4 text-[10px] font-bold text-slate-300 uppercase italic">N/A</td>
-                          <td className="px-6 py-4">
-                            <span className="px-2 py-1 bg-slate-50 text-slate-300 rounded-lg text-[9px] font-black uppercase">Offline</span>
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <X size={14} className="text-slate-200" />
+                      )) : (
+                        <tr>
+                          <td colSpan={5} className="px-6 py-12 text-center">
+                            <p className="text-xs font-black text-slate-400 uppercase tracking-widest">
+                              No hay empleados registrados en el directorio
+                            </p>
                           </td>
                         </tr>
-                      ))}
+                      )}
                     </tbody>
                   </table>
                 </div>

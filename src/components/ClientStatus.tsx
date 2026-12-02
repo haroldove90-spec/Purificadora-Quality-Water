@@ -54,7 +54,7 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'card'>('cash');
-  const [orderMode, setOrderMode] = useState<'delivered' | 'pending'>('delivered');
+  const [deliveryAddress, setDeliveryAddress] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [registerSuccess, setRegisterSuccess] = useState(false);
 
@@ -155,10 +155,24 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
     }
   };
 
+  const fetchCustomerAddress = async () => {
+    if (!userName) return;
+    try {
+      const { data } = await supabase.from('customers').select('name, address, neighborhood');
+      const match = (data || []).find(c => c.name && namesMatch(c.name, userName));
+      if (match) {
+        const resolved = [match.address, match.neighborhood].filter(Boolean).join(', ').trim();
+        if (resolved) setDeliveryAddress(prev => prev || resolved);
+      }
+    } catch (err) {
+      console.warn('No se pudo precargar dirección del cliente:', err);
+    }
+  };
+
   useEffect(() => {
     const init = async () => {
       setLoading(true);
-      await Promise.all([fetchLatestOrder(), fetchProducts(), fetchClientHistory()]);
+      await Promise.all([fetchLatestOrder(), fetchProducts(), fetchClientHistory(), fetchCustomerAddress()]);
       setLoading(false);
     };
     init();
@@ -198,28 +212,65 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
       alert('Error: No se ha detectado el nombre del cliente. Por favor inicia sesión.');
       return;
     }
+    const cleanAddress = deliveryAddress.trim();
+    if (!cleanAddress) {
+      alert('Por favor ingresa tu dirección de entrega para poder enviarte el pedido.');
+      return;
+    }
     const product = products.find(p => p.id === selectedProductId);
     if (!product) return;
 
     setIsSubmitting(true);
     try {
       const totalPrice = product.price * quantity;
-      const itemsDescription = `${quantity} x ${product.name}`;
+      const pmTag = paymentMethod === 'transfer'
+        ? ' [MÉTODO DE PAGO: TRANSFERENCIA] [payment_method: transfer]'
+        : paymentMethod === 'card'
+          ? ' [MÉTODO DE PAGO: TARJETA]'
+          : '';
+      const itemsDescription = `${quantity} x ${product.name}${pmTag}`;
 
-      const payload = {
+      const payload: Record<string, any> = {
         id: generateOrderUUID(),
         customer_name: userName,
-        address: orderMode === 'delivered' ? 'Auto-registrado (Compra Directa)' : 'Auto-registrado (Servicio Domicilio)',
+        address: cleanAddress,
         items: itemsDescription,
         total_price: totalPrice,
-        status: orderMode,
+        status: 'pending',
         source: 'local',
         payment_method: paymentMethod,
         created_at: new Date().toISOString()
       };
 
-      const { error } = await supabase.from('orders').insert([payload]);
+      let { error } = await supabase.from('orders').insert([payload]);
+      if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.toLowerCase().includes('column'))) {
+        const { payment_method: _pm, ...minimalPayload } = payload;
+        const retryRes = await supabase.from('orders').insert([minimalPayload]);
+        error = retryRes.error;
+      }
       if (error) throw error;
+
+      // Notificar a planta y administrador del nuevo pedido del cliente
+      try {
+        await supabase.from('notifications_log').insert([
+          {
+            title: '💧 Nuevo Pedido desde Portal de Clientes',
+            message: `${userName} solicitó ${quantity}x ${product.name} ($${totalPrice.toFixed(2)}) en ${cleanAddress}.`,
+            type: 'order',
+            user_role: 'operator',
+            is_read: false
+          },
+          {
+            title: '💧 Nuevo Pedido desde Portal de Clientes',
+            message: `${userName} solicitó ${quantity}x ${product.name} ($${totalPrice.toFixed(2)}) en ${cleanAddress}.`,
+            type: 'order',
+            user_role: 'admin',
+            is_read: false
+          }
+        ]);
+      } catch (notifErr) {
+        console.warn('No se pudo notificar nuevo pedido de cliente:', notifErr);
+      }
 
       setRegisterSuccess(true);
       setQuantity(1);
@@ -231,7 +282,7 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
 
     } catch (err: any) {
       console.error('Error registering client purchase:', err);
-      alert('No se pudo registrar la compra: ' + (err.message || 'Error desconocido'));
+      alert('No se pudo registrar el pedido: ' + (err.message || 'Error desconocido'));
     } finally {
       setIsSubmitting(false);
     }
@@ -304,9 +355,9 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
         <div className="bg-gradient-to-br from-indigo-900 to-slate-900 text-white rounded-[40px] p-8 md:p-10 shadow-xl space-y-6">
           <div>
             <h2 className="text-xl font-black uppercase tracking-wide flex items-center gap-2.5">
-              <Plus size={20} className="text-sky-400" /> Registrar Compra o Consumo
+              <Plus size={20} className="text-sky-400" /> Solicitar Nuevo Pedido a Domicilio
             </h2>
-            <p className="text-slate-400 text-xs mt-1">Registra tus compras de garrafones en planta/mostrador para mantener al día tu historial de ventas, o solicita un nuevo pedido.</p>
+            <p className="text-slate-400 text-xs mt-1">Envía tu pedido directamente a la planta para asignar un repartidor a tu dirección.</p>
           </div>
 
           <form onSubmit={handleRegisterSelfOrder} className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -356,23 +407,15 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
 
             <div className="space-y-6 flex flex-col justify-between">
               <div className="space-y-1.5">
-                <label className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">Tipo de Registro</label>
-                <div className="grid grid-cols-2 gap-2 bg-white/5 p-1 rounded-2xl border border-white/5">
-                  <button
-                    type="button"
-                    onClick={() => setOrderMode('delivered')}
-                    className={`py-3 px-2 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all ${orderMode === 'delivered' ? 'bg-white text-indigo-900' : 'text-slate-400 hover:text-white'}`}
-                  >
-                    Compra Directa (Entregado)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOrderMode('pending')}
-                    className={`py-3 px-2 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all ${orderMode === 'pending' ? 'bg-white text-indigo-900' : 'text-slate-400 hover:text-white'}`}
-                  >
-                    Nuevo Pedido (Pendiente)
-                  </button>
-                </div>
+                <label className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">Dirección de Entrega</label>
+                <input
+                  type="text"
+                  required
+                  value={deliveryAddress}
+                  onChange={(e) => setDeliveryAddress(e.target.value)}
+                  placeholder="Calle, número exterior/interior y colonia"
+                  className="w-full bg-white/10 border border-white/10 rounded-2xl p-3.5 font-bold text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
               </div>
 
               <div className="flex items-center justify-between bg-white/5 p-4 rounded-2xl border border-white/5">
@@ -395,7 +438,7 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
                   ) : (
                     <Plus size={14} />
                   )}
-                  {registerSuccess ? '¡Registrado!' : orderMode === 'delivered' ? 'Registrar Compra' : 'Solicitar Pedido'}
+                  {registerSuccess ? '¡Pedido Enviado!' : 'Solicitar Pedido'}
                 </button>
               </div>
             </div>

@@ -131,7 +131,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       let existing = (todayAtt || []).find(a => namesMatch(a.user_name, userName));
       
       if (!existing) {
-        const { data: newAtt, error: createError } = await supabase
+        let { data: newAtt, error: createError } = await supabase
           .from('daily_attendance')
           .insert([{
             user_name: userName,
@@ -144,6 +144,23 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
           }])
           .select()
           .single();
+
+        if (createError && (createError.code === '42703' || createError.code === 'PGRST204' || createError.message?.toLowerCase().includes('column'))) {
+          const retryRes = await supabase
+            .from('daily_attendance')
+            .insert([{
+              user_name: userName,
+              work_date: today,
+              check_in: new Date().toISOString(),
+              last_location: {
+                trips: []
+              }
+            }])
+            .select()
+            .single();
+          newAtt = retryRes.data;
+          createError = retryRes.error;
+        }
 
         if (createError) {
           console.error('Error creating attendance:', createError);
@@ -169,6 +186,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         returned_unsold_qty: 0,
         returned_empty_qty: 0,
         sold_qty: 0,
+        sold_qty_pequeno: 0,
+        borrowed_qty: 0,
         status: 'active',
         loaded_at: new Date().toISOString()
       };
@@ -228,8 +247,11 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       }
       
       const activeTrip = trips[activeTripIndex];
-      const sold = Math.max(0, activeTrip.loaded_qty - Number(closeTripUnsold));
-      const soldPequeno = Math.max(0, (activeTrip.loaded_qty_pequeno || 0) - Number(closeTripUnsoldPequeno));
+      const loadedPequeno = Number(activeTrip.loaded_qty_pequeno || 0);
+      const loadedLarge = Math.max(0, Number(activeTrip.loaded_qty || 0) - loadedPequeno);
+      const borrowedQty = Number(activeTrip.borrowed_qty || 0);
+      const sold = Math.max(0, loadedLarge - Number(closeTripUnsold) - borrowedQty);
+      const soldPequeno = Math.max(0, loadedPequeno - Number(closeTripUnsoldPequeno));
       
       const updatedTrip = {
         ...activeTrip,
@@ -400,7 +422,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         activeTrip = {
           id: 'T-' + Math.floor(10000 + Math.random() * 90000),
           trip_number: trips.length + 1,
-          loaded_qty: totalRegularGarrafonesSold,
+          loaded_qty: totalRegularGarrafonesSold + totalSmallGarrafonesSold,
           loaded_qty_rosa: 0,
           loaded_qty_azul: totalRegularGarrafonesSold,
           loaded_qty_color: 0,
@@ -629,7 +651,43 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
 
     setIsProcessingPOSDebt(true);
     try {
-      let remainingPayment = Number(posDebtPaymentAmount);
+      const nowIso = new Date().toISOString();
+      const todayIso = getLocalDateString();
+      const todayMx = new Date().toLocaleDateString('es-MX');
+      const collectorName = userName || (userRole === 'driver' ? 'Repartidor' : 'Mostrador');
+      const pmValue = posDebtPaymentMethod === 'transfer' ? 'transfer' : posDebtPaymentMethod === 'card' ? 'card' : 'cash';
+      const methodTag = pmValue === 'transfer'
+        ? '[MÉTODO DE PAGO: TRANSFERENCIA] [payment_method: transfer]'
+        : pmValue === 'card'
+          ? '[MÉTODO DE PAGO: TARJETA]'
+          : '(EFECTIVO)';
+      const auditTag = `[COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}] ${methodTag}`;
+
+      const safeUpdateDebtOrder = async (orderId: string, fullPayload: Record<string, any>) => {
+        let { error } = await supabase
+          .from('orders')
+          .update(fullPayload)
+          .eq('id', orderId);
+
+        if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.toLowerCase().includes('column'))) {
+          const minimalPayload: Record<string, any> = {
+            status: fullPayload.status,
+            items: fullPayload.items
+          };
+          if (fullPayload.total_price !== undefined) {
+            minimalPayload.total_price = fullPayload.total_price;
+          }
+          const retry = await supabase
+            .from('orders')
+            .update(minimalPayload)
+            .eq('id', orderId);
+          error = retry.error;
+        }
+        return error;
+      };
+
+      const totalPaidNow = Number(posDebtPaymentAmount);
+      let remainingPayment = totalPaidNow;
       // Ordenar adeudos del más antiguo al más nuevo
       const sortedDebts = [...customerPendingDebts].sort(
         (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
@@ -642,55 +700,70 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
 
         if (remainingPayment >= orderTotal) {
           // Liquidar este pedido por completo
-          const { error } = await supabase
-            .from('orders')
-            .update({
-              status: 'delivered',
-              items: `${order.items} [ADEUDO LIQUIDADO POR CHOFER]`,
-              payment_method: posDebtPaymentMethod === 'cash' ? 'cash' : posDebtPaymentMethod === 'transfer' ? 'transfer' : 'card'
-            })
-            .eq('id', order.id);
-          
-          if (error) throw error;
+          const updateErr = await safeUpdateDebtOrder(order.id, {
+            status: 'delivered',
+            items: `${order.items} [ADEUDO LIQUIDADO POR ${collectorName.toUpperCase()}] ${auditTag}`,
+            payment_method: pmValue,
+            borrowed_paid: true,
+            borrowed_status: 'paid',
+            borrowed_paid_at: nowIso,
+            ...(pmValue === 'transfer' ? { transfer_validated: false } : {})
+          });
+
+          if (updateErr) throw updateErr;
           remainingPayment -= orderTotal;
         } else {
           // Pago parcial de este pedido de adeudo
-          const { error: updateErr } = await supabase
-            .from('orders')
-            .update({
-              status: 'delivered',
-              total_price: remainingPayment,
-              items: `${order.items} [ADEUDO PARCIALMENTE RECAUDADO POR CHOFER]`,
-              payment_method: posDebtPaymentMethod === 'cash' ? 'cash' : posDebtPaymentMethod === 'transfer' ? 'transfer' : 'card'
-            })
-            .eq('id', order.id);
-            
+          const updateErr = await safeUpdateDebtOrder(order.id, {
+            status: 'delivered',
+            total_price: remainingPayment,
+            items: `${order.items} [ADEUDO PARCIALMENTE RECAUDADO POR ${collectorName.toUpperCase()}] ${auditTag}`,
+            payment_method: pmValue,
+            borrowed_paid: true,
+            borrowed_status: 'paid',
+            borrowed_paid_at: nowIso,
+            ...(pmValue === 'transfer' ? { transfer_validated: false } : {})
+          });
+
           if (updateErr) throw updateErr;
 
-          const remainder = orderTotal - remainingPayment;
-          const { error: insertErr } = await supabase
-            .from('orders')
-            .insert([
-              {
-                customer_name: order.customer_name,
-                address: order.address,
-                items: `${order.items} [SALDO RESTANTE DEL ADEUDO]`,
-                total_price: remainder,
-                status: 'pending_payment',
-                source: order.source || 'pos',
-                assigned_to: order.assigned_to,
-                assigned_to_name: order.assigned_to_name,
-                created_at: new Date().toISOString()
-              }
-            ]);
+          const remainder = Math.max(0, orderTotal - remainingPayment);
+          const { error: insertErr } = await safeInsertOrder({
+            customer_name: order.customer_name,
+            address: order.address,
+            items: `${order.items} [SALDO RESTANTE DEL ADEUDO]`,
+            total_price: remainder,
+            status: 'pending_payment',
+            source: order.source || 'pos',
+            payment_method: 'cash',
+            assigned_to: order.assigned_to,
+            assigned_to_name: order.assigned_to_name || collectorName,
+            created_at: nowIso
+          });
 
           if (insertErr) throw insertErr;
-          
+
           remainingPayment = 0;
         }
       }
 
-      alert('¡Pago de adeudo registrado con éxito!');
+      // Notificar al administrador/planta del cobro recuperado
+      try {
+        await supabase.from('notifications_log').insert([{
+          title: '💵 Adeudo Cobrado en POS',
+          message: `${collectorName} cobró $${totalPaidNow.toFixed(2)} (${pmValue === 'transfer' ? 'Transferencia' : pmValue === 'card' ? 'Tarjeta' : 'Efectivo'}) de adeudo al cliente ${selectedCustomer.name}.`,
+          type: 'order',
+          user_role: 'admin',
+          is_read: false
+        }]);
+      } catch (notifErr) {
+        console.warn('No se pudo registrar notificación de cobro POS:', notifErr);
+      }
+
+      setNotification({
+        type: 'success',
+        message: `✅ Pago de adeudo por $${totalPaidNow.toFixed(2)} registrado y sincronizado con Caja.`
+      });
       await fetchCustomerDebts(selectedCustomer.name);
       setShowPOSDebtModal(false);
     } catch (err: any) {
@@ -1276,7 +1349,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
         setOfflineSalesCount(pendingList.length);
         
         // Simular éxito para liberar la interfaz del chofer inmediatamente
-        updateDriverAttendanceJugs(payload.assigned_to_name || payload.assigned_to, undefined, undefined, paymentMethod === 'borrowed');
+        const isFullUnpaidDebt = paymentMethod === 'borrowed' || (isActuallyDebt && Number(posAmountPaidToday) <= 0);
+        updateDriverAttendanceJugs(payload.assigned_to_name || payload.assigned_to, undefined, undefined, isFullUnpaidDebt);
         clearCart();
         setShowTicketModal(false);
         setIsPickupOrder(false);
@@ -1336,7 +1410,8 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       }
 
       // Clear operational states on success
-      await updateDriverAttendanceJugs(payload.assigned_to_name || payload.assigned_to, undefined, undefined, paymentMethod === 'borrowed');
+      const isFullUnpaidDebt = paymentMethod === 'borrowed' || (isActuallyDebt && Number(posAmountPaidToday) <= 0);
+      await updateDriverAttendanceJugs(payload.assigned_to_name || payload.assigned_to, undefined, undefined, isFullUnpaidDebt);
       clearCart();
       setShowTicketModal(false);
       setIsPickupOrder(false);

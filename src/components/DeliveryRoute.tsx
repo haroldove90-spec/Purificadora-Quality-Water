@@ -240,13 +240,9 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
 
   const isCollectingExistingLoan = Boolean(
     currentDelivery && (
+      currentDelivery.status === 'pending_payment' ||
       currentDelivery.is_borrowed === true ||
-      currentDelivery.payment_method === 'Garrafones Prestados' ||
-      (currentDelivery.status === 'pending_payment' && currentDelivery.items && (
-        currentDelivery.items.toLowerCase().includes('prestado') ||
-        currentDelivery.items.toLowerCase().includes('fiado') ||
-        currentDelivery.items.toLowerCase().includes('garrafones prestados')
-      ))
+      currentDelivery.payment_method === 'Garrafones Prestados'
     )
   );
 
@@ -875,14 +871,24 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
           alert('Error al registrar garrafones prestados: ' + result.error);
         }
       } else if (isCollectingExistingLoan) {
-        // Cobro de garrafón prestado (fiado) previamente registrado
+        // Cobro de garrafón prestado (fiado) o adeudo ("Se debe") previamente registrado
         const session = getSessionInfo();
-        const driverName = session?.user_name || 'Repartidor';
+        const driverName = session?.user_name || userName || 'Repartidor';
         const nowIso = new Date().toISOString();
+        const todayIso = getLocalDateString();
         const isTrf = paymentMethodType === 'transfer';
         const refStr = transferReference.trim() ? ` [Ref: ${transferReference.trim()}]` : '';
         const methodTag = isTrf ? `(TRANSFERENCIA)${refStr} [MÉTODO DE PAGO: TRANSFERENCIA] [payment_method: transfer]` : `(EFECTIVO)`;
-        const paymentTag = `[PAGO GARRAFONES FIADOS REGISTRADO: $${deliveryTotal} ${methodTag}] [COBRADO POR: ${driverName}] [FECHA COBRO: ${new Date().toLocaleDateString('es-MX')}]`;
+        const isBorrowedJugLoan = Boolean(
+          currentDelivery.is_borrowed === true ||
+          currentDelivery.payment_method === 'Garrafones Prestados' ||
+          (currentDelivery.items || '').toLowerCase().includes('prestado') ||
+          (currentDelivery.items || '').toLowerCase().includes('fiado')
+        );
+        const paymentPrefix = isBorrowedJugLoan
+          ? `[PAGO GARRAFONES FIADOS REGISTRADO: $${deliveryTotal} ${methodTag}]`
+          : `[ADEUDO LIQUIDADO EN RUTA: $${deliveryTotal} ${methodTag}]`;
+        const paymentTag = `${paymentPrefix} [COBRADO POR: ${driverName}] [FECHA COBRO: ${new Date().toLocaleDateString('es-MX')}] [${todayIso}]`;
         const updatedItems = `${currentDelivery.items} ${paymentTag}`;
         
         const result = await handleCompleteDelivery(
@@ -900,13 +906,26 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
           }
         );
         if (result.success) {
-          // Garrafón fiado cobrado: NO debe sumar a sold_qty del viaje diario
+          // Cobro de adeudo / fiado existente: NO debe volver a sumar a sold_qty del viaje diario
+          try {
+            await supabase.from('notifications_log').insert([{
+              title: isBorrowedJugLoan ? '💵 Fiado Cobrado en Ruta' : '💵 Adeudo Cobrado en Ruta',
+              message: `${driverName} cobró $${deliveryTotal} (${isTrf ? 'Transferencia' : 'Efectivo'}) a ${currentDelivery.customer_name}.`,
+              type: 'delivery',
+              user_role: 'admin',
+              is_read: false
+            }]);
+          } catch (notifErr) {
+            console.warn('No se pudo notificar cobro en ruta:', notifErr);
+          }
           await fetchDeliveries();
           setStep(1);
           setSelectedDelivery(null);
-          alert(`¡Cobro de garrafón fiado por $${deliveryTotal} registrado con éxito!`);
+          alert(isBorrowedJugLoan
+            ? `¡Cobro de garrafón fiado por $${deliveryTotal} registrado con éxito!`
+            : `¡Cobro de adeudo por $${deliveryTotal} registrado con éxito!`);
         } else {
-          alert('Error al registrar cobro de fiado: ' + result.error);
+          alert('Error al registrar cobro de adeudo: ' + result.error);
         }
       } else if (isDebt) {
         const debtAmount = Number(deliveryTotal) - Number(amountPaidToday);
@@ -922,10 +941,10 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
             alert('Error al confirmar entrega: ' + result.error);
           }
         } else if (Number(amountPaidToday) <= 0) {
-          // Fully pending payment
+          // Fully pending payment — track unpaid jugs as borrowed_qty on trip so cash isn't overstated
           const result = await handleCompleteDelivery(selectedDelivery, `${deliveryItems} (Se debe)`, deliveryTotal, 'pending_payment');
           if (result.success) {
-            await updateDriverAttendanceFromDelivery(totalRegularSold, totalSmallSold);
+            await updateDriverAttendanceFromDelivery(totalRegularSold, totalSmallSold, true);
             await fetchDeliveries();
             setStep(1);
             setSelectedDelivery(null);
@@ -937,25 +956,33 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
           const result = await handleCompleteDelivery(selectedDelivery, `${deliveryItems} [PAGO PARCIAL]`, Number(amountPaidToday), 'delivered');
           if (result.success) {
             await updateDriverAttendanceFromDelivery(totalRegularSold, totalSmallSold);
-            // Write cumulative debt remainder order
-            const { error: insertErr } = await supabase
+            // Write cumulative debt remainder order with schema fallback
+            const remainderPayload: Record<string, any> = {
+              customer_name: currentDelivery.customer_name,
+              address: currentDelivery.address,
+              items: `${deliveryItems} [SALDO PENDIENTE]`,
+              total_price: debtAmount,
+              status: 'pending_payment',
+              source: currentDelivery.source || 'pos',
+              payment_method: 'cash',
+              assigned_to: currentDelivery.assigned_to || null,
+              assigned_to_name: currentDelivery.assigned_to_name || userName || null,
+              created_at: new Date().toISOString()
+            };
+
+            let { error: insertErr } = await supabase
               .from('orders')
-              .insert([
-                {
-                  customer_name: currentDelivery.customer_name,
-                  address: currentDelivery.address,
-                  items: `${deliveryItems} [SALDO PENDIENTE]`,
-                  total_price: debtAmount,
-                  status: 'pending_payment',
-                  source: currentDelivery.source || 'pos',
-                  assigned_to: currentDelivery.assigned_to || null,
-                  assigned_to_name: currentDelivery.assigned_to_name || null,
-                  created_at: new Date().toISOString()
-                }
-              ]);
+              .insert([remainderPayload]);
+
+            if (insertErr && (insertErr.code === '42703' || insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column') || insertErr.message?.toLowerCase().includes('uuid'))) {
+              const { payment_method: _pm, assigned_to: _at, ...minimalRemainder } = remainderPayload;
+              const retryRes = await supabase.from('orders').insert([minimalRemainder]);
+              insertErr = retryRes.error;
+            }
             
             if (insertErr) {
-              console.warn('Error inserting pending_payment Order partition:', insertErr);
+              console.error('Error inserting pending_payment Order partition:', insertErr);
+              alert(`⚠️ Se registró el abono de $${amountPaidToday}, pero hubo un error al guardar el saldo restante de $${debtAmount.toFixed(2)}: ${insertErr.message}. Por favor regístralo manualmente.`);
             }
             
             await fetchDeliveries();
