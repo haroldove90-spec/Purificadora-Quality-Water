@@ -32,6 +32,7 @@ import { exportToPDF } from '../utils/pdfExport';
 import { supabase } from '../lib/supabaseClient';
 import { normalizeEmployeeName, getLocalDateString } from '../utils/nameHelper';
 import { getOrderRoute } from '../utils/routeHelper';
+import { appConfirm } from '../utils/appDialogs';
 
 interface Employee {
   id: string;
@@ -638,7 +639,7 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
   };
 
   const handleDeleteOrder = async (id: string, customer: string) => {
-    if (!confirm(`¿Estás seguro de eliminar el pedido de ${customer}? Esta acción no se puede deshacer.`)) return;
+    if (!(await appConfirm(`¿Estás seguro de eliminar el pedido de ${customer}? Esta acción no se puede deshacer.`, { title: 'Eliminar Pedido', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     
     const { error } = await supabase
       .from('orders')

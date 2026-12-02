@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { normalizeEmployeeName, namesMatch, getLocalDateString } from '../utils/nameHelper';
+import { openExternalLink } from '../utils/appDialogs';
 import { getOrderRoute } from '../utils/routeHelper';
 import { acquireOfflineSyncLock, releaseOfflineSyncLock } from '../utils/tripSyncHelper';
 
@@ -1477,7 +1478,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
       ? `https://api.whatsapp.com/send?phone=${whatsappPhone}&text=${encodedText}`
       : `https://api.whatsapp.com/send?text=${encodedText}`;
 
-    window.open(link, '_blank');
+    openExternalLink(link);
   };
 
   return (

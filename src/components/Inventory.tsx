@@ -5,6 +5,7 @@ import { Plus, Search, Package, Trash2, Edit3, Save, X, Loader2, DollarSign, Tag
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { getLocalDateString } from '../utils/nameHelper';
+import { appConfirm } from '../utils/appDialogs';
 
 interface Product {
   id: string;
@@ -111,7 +112,7 @@ export default function Products({ userRole }: { userRole: string | null }) {
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (!confirm('¿Eliminar este producto?')) return;
+    if (!(await appConfirm('¿Eliminar este producto?', { title: 'Eliminar Producto', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     const { error } = await supabase.from('products').delete().eq('id', id);
     if (error) alert('Error al eliminar');
     else fetchProducts();

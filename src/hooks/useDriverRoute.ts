@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Order } from '../lib/types.supabase';
+import { openExternalLink } from '../utils/appDialogs';
 
 /**
  * useDriverRoute
@@ -52,11 +53,11 @@ export function useDriverRoute(driverId: string | undefined) {
     
     if (lat && lng) {
       const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-      window.open(url, '_blank');
+      openExternalLink(url);
     } else {
       // Si no hay coordenadas, buscamos por dirección de texto
       const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address)}`;
-      window.open(url, '_blank');
+      openExternalLink(url);
     }
   };
 

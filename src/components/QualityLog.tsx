@@ -6,6 +6,7 @@ import { useRealtimeNotifications } from '../hooks/useRealtimeNotifications';
 import { exportToPDF } from '../utils/pdfExport';
 import { supabase } from '../lib/supabaseClient';
 import { getLocalDateString } from '../utils/nameHelper';
+import { appConfirm } from '../utils/appDialogs';
 
 interface QualityLogProps {
   userRole?: 'admin' | 'operator' | 'driver' | 'client' | 'supervisor' | string | null;
@@ -250,11 +251,15 @@ export default function QualityLog({ userRole, userName }: QualityLogProps) {
     if (res.success) setDbLogs(res.data);
   };
 
-  const handleDeleteLog = async (id: string) => {
-    if (!confirm('¿Eliminar este registro de calidad?')) return;
+  const handleDeleteLog = async (id: string): Promise<boolean> => {
+    if (!(await appConfirm('¿Eliminar este registro de calidad?', { title: 'Eliminar Registro', confirmLabel: 'Sí, eliminar', destructive: true }))) return false;
     const { error } = await supabase.from('quality_logs').delete().eq('id', id);
-    if (error) alert('Error: ' + error.message);
-    else loadHistory();
+    if (error) {
+      alert('Error: ' + error.message);
+      return false;
+    }
+    loadHistory();
+    return true;
   };
 
   const handleFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -858,11 +863,9 @@ export default function QualityLog({ userRole, userName }: QualityLogProps) {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm('¿Eliminar este registro de calidad?')) {
-                          handleDeleteLog(selectedLogForDetail.id);
-                          setSelectedLogForDetail(null);
-                        }
+                      onClick={async () => {
+                        const deleted = await handleDeleteLog(selectedLogForDetail.id);
+                        if (deleted) setSelectedLogForDetail(null);
                       }}
                       className="bg-rose-50 hover:bg-rose-100 text-rose-600 px-4 py-2.5 rounded-2xl font-black uppercase tracking-widest text-[9px] transition-all flex items-center gap-1"
                     >

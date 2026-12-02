@@ -34,6 +34,7 @@ import { handleCompleteDelivery } from '../services/deliveryService';
 import { exportToPDF } from '../utils/pdfExport';
 import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 import { parseJugsFromOrderItems } from '../utils/tripSyncHelper';
+import { openExternalLink } from '../utils/appDialogs';
 
 const generateOrderUUID = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -123,7 +124,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
     const clientMatch = customersList.find(c => c.name === order.customer_name);
     if (clientMatch?.geolocation_url) {
       console.log('Navegando a través del enlace de ubicación guardado:', clientMatch.geolocation_url);
-      window.open(clientMatch.geolocation_url, '_blank');
+      openExternalLink(clientMatch.geolocation_url);
     } else {
       openNavigation(order);
     }
@@ -2026,7 +2027,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
                 <span className="text-[10px] font-black uppercase text-slate-600">Navegar</span>
               </button>
               <button 
-                onClick={() => currentDelivery?.whatsapp_number && window.open(`https://wa.me/${currentDelivery.whatsapp_number.replace(/\D/g, '')}`, '_blank')}
+                onClick={() => currentDelivery?.whatsapp_number && openExternalLink(`https://wa.me/${currentDelivery.whatsapp_number.replace(/\D/g, '')}`)}
                 className="flex flex-col items-center justify-center gap-2 bg-slate-100 p-4 rounded-2xl hover:bg-slate-200 transition-all min-h-[44px]"
               >
                 <Phone size={20} className="text-emerald-600" />

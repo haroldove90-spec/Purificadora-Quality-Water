@@ -1,6 +1,7 @@
 
 import { supabase } from '../lib/supabaseClient';
 import { Order } from '../lib/types.supabase';
+import { openExternalLink } from '../utils/appDialogs';
 
 /**
  * handleCompleteDelivery
@@ -119,5 +120,5 @@ export function openWhatsAppTicket(phone: string | undefined, message: string) {
   if (!phone) return;
   const cleanPhone = phone.replace(/\D/g, '');
   const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-  window.open(url, '_blank');
+  openExternalLink(url);
 }

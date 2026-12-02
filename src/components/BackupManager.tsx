@@ -24,6 +24,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { getLocalDateString } from '../utils/nameHelper';
+import { showAppToast } from '../utils/appDialogs';
 
 interface ModuleConfig {
   id: string;
@@ -45,6 +46,7 @@ export default function BackupManager() {
   const [parsedData, setParsedData] = useState<any[]>([]);
   const [mappedColumns, setMappedColumns] = useState<string[]>([]);
   const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [isExportingFull, setIsExportingFull] = useState<boolean>(false);
   const [importStatus, setImportStatus] = useState<{ success?: boolean; message?: string } | null>(null);
   const [dragActive, setDragActive] = useState<boolean>(false);
 
@@ -319,6 +321,75 @@ export default function BackupManager() {
       document.body.removeChild(link);
     } catch (e: any) {
       alert(`Error al exportar: ${e.message}`);
+    }
+  };
+
+  // EXPORT FULL DATABASE SNAPSHOT (1-CLICK JSON BUNDLE)
+  const handleExportFullBackup = async () => {
+    setIsExportingFull(true);
+    try {
+      const results = await Promise.all(
+        modules.map(async (mod) => {
+          const { data, error } = await supabase
+            .from(mod.tableName)
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (error) {
+            console.warn(`Respaldo parcial - error en tabla ${mod.tableName}:`, error.message);
+            return { tableName: mod.tableName, rows: [] as any[], error: error.message };
+          }
+          return { tableName: mod.tableName, rows: data || [], error: null };
+        })
+      );
+
+      const tables: Record<string, any[]> = {};
+      const tableCounts: Record<string, number> = {};
+      let totalRecords = 0;
+
+      for (const r of results) {
+        tables[r.tableName] = r.rows;
+        tableCounts[r.tableName] = r.rows.length;
+        totalRecords += r.rows.length;
+      }
+
+      const backupBundle = {
+        app: 'QualityWater',
+        backup_type: 'full_database_snapshot',
+        exported_at: new Date().toISOString(),
+        local_date: getLocalDateString(),
+        total_records: totalRecords,
+        table_counts: tableCounts,
+        tables
+      };
+
+      const jsonContent = JSON.stringify(backupBundle, null, 2);
+      const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Respaldo_Completo_QualityWater_${getLocalDateString()}.json`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      // Registrar actividad de respaldo en bitácora sin bloquear la descarga
+      try {
+        await supabase.from('notifications_log').insert([{
+          title: '🛡️ Respaldo Completo Descargado',
+          message: `Se generó un respaldo integral JSON con ${totalRecords} registros de ${modules.length} tablas.`,
+          type: 'system',
+          user_role: 'admin'
+        }]);
+      } catch (logErr) {
+        console.warn('No se pudo registrar log de respaldo completo:', logErr);
+      }
+
+      showAppToast(`Respaldo completo descargado (${totalRecords} registros en ${modules.length} tablas).`, 'success');
+    } catch (e: any) {
+      showAppToast(`Error al generar el respaldo completo: ${e.message}`, 'error');
+    } finally {
+      setIsExportingFull(false);
     }
   };
 
@@ -650,13 +721,23 @@ export default function BackupManager() {
               Exporta toda la información activa de la distribuidora en formatos compatibles con Excel y reportes oficiales en PDF. En caso de emergencias o de borrar registros accidentalmente, puedes volver a cargarlos mapeando sus columnas al instante.
             </p>
           </div>
-          <button 
-            onClick={fetchCounts}
-            className="self-start md:self-center bg-slate-800/80 border border-slate-700/50 text-slate-300 hover:text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 hover:bg-slate-800 flex items-center gap-2 shadow-lg cursor-pointer"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            Sincronizar Tablas
-          </button>
+          <div className="flex flex-wrap items-center gap-3 self-start md:self-center shrink-0">
+            <button
+              onClick={handleExportFullBackup}
+              disabled={isExportingFull}
+              className="bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 flex items-center gap-2 shadow-xl shadow-sky-500/25 cursor-pointer disabled:opacity-60"
+            >
+              {isExportingFull ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {isExportingFull ? 'Generando...' : 'Respaldo Completo (1 Clic)'}
+            </button>
+            <button 
+              onClick={fetchCounts}
+              className="bg-slate-800/80 border border-slate-700/50 text-slate-300 hover:text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 hover:bg-slate-800 flex items-center gap-2 shadow-lg cursor-pointer"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              Sincronizar Tablas
+            </button>
+          </div>
         </div>
       </div>
 

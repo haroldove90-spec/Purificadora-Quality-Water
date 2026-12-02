@@ -8,6 +8,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { namesMatch, getLocalDateString } from '../utils/nameHelper';
 import { exportToPDF } from '../utils/pdfExport';
+import { openExternalLink } from '../utils/appDialogs';
 
 interface Product {
   id: string;
@@ -203,7 +204,7 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
       ? `Hola QualityWater, me gustaría pedir: ${productName}`
       : 'Hola QualityWater, me gustaría realizar un pedido de agua.';
     
-    window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`, '_blank');
+    openExternalLink(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`);
   };
 
   const handleRegisterSelfOrder = async (e: React.FormEvent) => {

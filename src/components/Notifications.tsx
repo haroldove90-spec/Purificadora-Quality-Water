@@ -11,6 +11,7 @@ import {
   Check 
 } from 'lucide-react';
 import { useRealtimeNotifications } from '../hooks/useRealtimeNotifications';
+import { appConfirm } from '../utils/appDialogs';
 
 interface NotificationsProps {
   userRole: string | null;
@@ -62,7 +63,7 @@ export default function Notifications({ userRole }: NotificationsProps) {
   const handleDeleteSelected = async () => {
     const selectedInFilter = selectedIds.filter(id => filteredLogs.some(l => l.id === id));
     if (selectedInFilter.length === 0) return;
-    if (!confirm(`¿Estás seguro de que deseas eliminar permanentemente las ${selectedInFilter.length} notificaciones seleccionadas?`)) return;
+    if (!(await appConfirm(`¿Estás seguro de que deseas eliminar permanentemente las ${selectedInFilter.length} notificaciones seleccionadas?`, { title: 'Eliminar Notificaciones', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     if (deleteNotifications) {
       await deleteNotifications(selectedInFilter);
     }

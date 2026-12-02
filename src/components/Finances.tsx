@@ -6,6 +6,7 @@ import { namesMatch, normalizeEmployeeName } from '../utils/nameHelper';
 import { getOrderRoute } from '../utils/routeHelper';
 import { getGarrafonesCount } from '../utils/garrafonHelper';
 import { getLocalDateString } from '../utils/dateHelper';
+import { appConfirm } from '../utils/appDialogs';
 import { 
   DollarSign, 
   TrendingUp, 
@@ -1110,11 +1111,15 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       
       if (activeTripIndex !== -1) {
         const activeTrip = updatedTrips[activeTripIndex];
-        const confirmOption = window.confirm(
+        const confirmOption = await appConfirm(
           `🚚 El repartidor ${employeeName} ya tiene el Viaje #${activeTrip.trip_number} activo.\n\n` +
-          `¿Deseas cerrar el Viaje #${activeTrip.trip_number} para despachar el nuevo Viaje #${trips.length + 1}?\n\n` +
-          `• Presiona [Aceptar] para CERRAR el viaje anterior y despachar el Viaje #${trips.length + 1}.\n` +
-          `• Presiona [Cancelar] para AGREGAR este nuevo viaje como recarga acumulativa sin cerrar el anterior.`
+          `¿Deseas cerrar el Viaje #${activeTrip.trip_number} para despachar el nuevo Viaje #${trips.length + 1}?`,
+          {
+            title: 'Viaje Activo Detectado',
+            confirmLabel: `Cerrar Viaje #${activeTrip.trip_number} y despachar`,
+            cancelLabel: 'Agregar como recarga acumulativa',
+            destructive: false
+          }
         );
 
         if (confirmOption) {
@@ -1524,7 +1529,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
 
   const handleClearEmployeeSalesHistory = async (empName: string) => {
     const confirmMsg = `¿Deseas eliminar permanentemente el historial de ventas entregadas de "${empName}"?\n\nEsto vaciará su registro operativo para iniciar limpio su próximo turno sin arrastrar ventas del día anterior.`;
-    if (!confirm(confirmMsg)) return;
+    if (!(await appConfirm(confirmMsg, { title: 'Vaciar Historial del Empleado', confirmLabel: 'Sí, vaciar historial', destructive: true }))) return;
 
     try {
       const matchedSales = salesList.filter(s => namesMatch(s.assigned_to_name, empName) && s.status === 'delivered');
@@ -1552,7 +1557,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
 
   const handleClearAllEmployeesSalesHistory = async () => {
     const confirmMsg = `¡ATENCIÓN ADMINISTRADOR!\n\n¿Estás seguro de que deseas VACIAR EL HISTORIAL COMPLETO de ventas entregadas de TODOS los empleados?\n\nEste proceso es irreversible y se realiza clásicamente al final del turno para que todos inicien su nueva jornada con historial limpio y en ceros.`;
-    if (!confirm(confirmMsg)) return;
+    if (!(await appConfirm(confirmMsg, { title: 'Vaciar Historial Global', confirmLabel: 'Sí, vaciar todo', destructive: true }))) return;
 
     try {
       const deliveredSales = salesList.filter(s => s.status === 'delivered');
@@ -1611,7 +1616,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
     // Automatic clearing flow
     if (employeeSales.length > 0) {
       setTimeout(async () => {
-        const autoClear = confirm(`Reporte PDF individual para "${emp.name}" descargado con éxito.\n\n¿Deseas vaciar y limpiar automáticamente su historial de ${employeeSales.length} ventas entregadas ahora para que comience su próximo turno limpio?`);
+        const autoClear = await appConfirm(`Reporte PDF individual para "${emp.name}" descargado con éxito.\n\n¿Deseas vaciar y limpiar automáticamente su historial de ${employeeSales.length} ventas entregadas ahora para que comience su próximo turno limpio?`, { title: 'Limpiar Historial Post-Reporte', confirmLabel: 'Sí, limpiar ahora', cancelLabel: 'Conservar historial', destructive: true });
         if (autoClear) {
           try {
             const idsToDelete = employeeSales.map(s => s.id);
@@ -1824,21 +1829,21 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
   };
 
   const handleDeleteSale = async (id: string, customer: string) => {
-    if (!confirm(`¿Eliminar registro de venta de ${customer}?`)) return;
+    if (!(await appConfirm(`¿Eliminar registro de venta de ${customer}?`, { title: 'Eliminar Venta', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     const { error } = await supabase.from('orders').delete().eq('id', id);
     if (error) alert('Error: ' + error.message);
     else fetchSales();
   };
 
   const handleDeleteCustomer = async (id: string, name: string) => {
-    if (!confirm(`¿Eliminar cliente ${name}?`)) return;
+    if (!(await appConfirm(`¿Eliminar cliente ${name}?`, { title: 'Eliminar Cliente', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     const { error } = await supabase.from('customers').delete().eq('id', id);
     if (error) alert('Error: ' + error.message);
     else fetchCustomers();
   };
 
   const handleDeleteEmployee = async (id: string, name: string) => {
-    if (!confirm(`¿Eliminar empleado ${name}?`)) return;
+    if (!(await appConfirm(`¿Eliminar empleado ${name}?`, { title: 'Eliminar Empleado', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     const { error } = await supabase.from('employees').delete().eq('id', id);
     if (error) alert('Error: ' + error.message);
     else fetchEmployees();

@@ -26,6 +26,7 @@ import { useRealtimeNotifications } from '../hooks/useRealtimeNotifications';
 import { exportToPDF } from '../utils/pdfExport';
 import { supabase } from '../lib/supabaseClient';
 import { namesMatch, normalizeEmployeeName, getLocalDateString } from '../utils/nameHelper';
+import { appConfirm } from '../utils/appDialogs';
 
 interface AttendanceProps {
   userRole?: 'admin' | 'operator' | 'driver' | 'client' | 'supervisor' | null;
@@ -277,7 +278,7 @@ export default function Attendance({ userRole, userName }: AttendanceProps) {
   };
 
   const handleDeleteAttendance = async (id: string, name: string) => {
-    if (!confirm(`¿Eliminar registro de asistencia de ${name}?`)) return;
+    if (!(await appConfirm(`¿Eliminar registro de asistencia de ${name}?`, { title: 'Eliminar Asistencia', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     const { error } = await supabase.from('daily_attendance').delete().eq('id', id);
     if (error) alert('Error: ' + error.message);
     else loadHistory();
@@ -742,8 +743,8 @@ export default function Attendance({ userRole, userName }: AttendanceProps) {
                         </>
                       ) : (
                         <button
-                          onClick={() => {
-                            if (confirm('¿Confirmas que has concluido tu jornada y deseas marcar tu Salida Definitiva?')) {
+                          onClick={async () => {
+                            if (await appConfirm('¿Confirmas que has concluido tu jornada y deseas marcar tu Salida Definitiva?', { title: 'Confirmar Salida', confirmLabel: 'Sí, marcar salida' })) {
                               handleAction('check_out');
                             }
                           }}

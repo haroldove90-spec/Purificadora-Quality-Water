@@ -27,6 +27,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { namesMatch, normalizeEmployeeName, getLocalDateString } from '../utils/nameHelper';
+import { appConfirm } from '../utils/appDialogs';
 
 interface CashFloatProps {
   userRole?: 'admin' | 'operator' | 'driver' | 'client' | 'supervisor' | string | null;
@@ -903,7 +904,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
   // Perform global cash register close (corte global de caja) for all employees today
   const handleGlobalCashClose = async () => {
-    if (!confirm('¿Estás seguro de realizar el corte de caja GLOBAL de hoy? Esto cerrará y liquidará la sesión de todos los empleados y operadores que iniciaron jornada.')) return;
+    if (!(await appConfirm('¿Estás seguro de realizar el corte de caja GLOBAL de hoy? Esto cerrará y liquidará la sesión de todos los empleados y operadores que iniciaron jornada.', { title: 'Corte de Caja Global', confirmLabel: 'Sí, realizar corte' }))) return;
     
     setActionLoading(true);
     const today = getLocalDateString();
@@ -1159,7 +1160,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
   // Re-open Cash drawer (Admin lock toggle)
   const handleReopenCashDrawer = async (employeeName: string) => {
-    if (!confirm(`¿Estás seguro de reabrir la caja de ${employeeName}?`)) return;
+    if (!(await appConfirm(`¿Estás seguro de reabrir la caja de ${employeeName}?`, { title: 'Reabrir Caja', confirmLabel: 'Sí, reabrir' }))) return;
     setActionLoading(true);
     const today = getLocalDateString();
 
@@ -1244,7 +1245,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
   // Delete/Revert assigned cash float
   const handleDeleteFloat = async (employeeName: string) => {
-    if (!confirm(`¿Estás seguro de eliminar el fondo de caja asignado a ${employeeName}?`)) return;
+    if (!(await appConfirm(`¿Estás seguro de eliminar el fondo de caja asignado a ${employeeName}?`, { title: 'Eliminar Fondo de Caja', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     setActionLoading(true);
     const today = getLocalDateString();
 
@@ -1369,7 +1370,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
   // Helper to reopen a driver's closed cash session / workday
   const handleReopenDriverSession = async (employeeName: string) => {
-    if (!confirm(`¿Estás seguro de reabrir la caja/turno de hoy para ${employeeName}? Esto le permitirá realizar nuevos viajes o ventas.`)) return;
+    if (!(await appConfirm(`¿Estás seguro de reabrir la caja/turno de hoy para ${employeeName}? Esto le permitirá realizar nuevos viajes o ventas.`, { title: 'Reabrir Turno', confirmLabel: 'Sí, reabrir turno' }))) return;
     setActionLoading(true);
     const today = getLocalDateString();
     try {
@@ -1503,11 +1504,15 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
       
       if (activeTripIndex !== -1) {
         const activeTrip = updatedTrips[activeTripIndex];
-        const confirmOption = window.confirm(
+        const confirmOption = await appConfirm(
           `🚚 El repartidor ${employeeName} ya tiene el Viaje #${activeTrip.trip_number} activo.\n\n` +
-          `¿Deseas cerrar el Viaje #${activeTrip.trip_number} para despachar el nuevo Viaje #${trips.length + 1}?\n\n` +
-          `• Presiona [Aceptar] para CERRAR el viaje anterior y despachar el Viaje #${trips.length + 1}.\n` +
-          `• Presiona [Cancelar] para AGREGAR este nuevo viaje como recarga acumulativa sin cerrar el anterior.`
+          `¿Deseas cerrar el Viaje #${activeTrip.trip_number} para despachar el nuevo Viaje #${trips.length + 1}?`,
+          {
+            title: 'Viaje Activo Detectado',
+            confirmLabel: `Cerrar Viaje #${activeTrip.trip_number} y despachar`,
+            cancelLabel: 'Agregar como recarga acumulativa',
+            destructive: false
+          }
         );
 
         if (confirmOption) {
@@ -1699,7 +1704,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
 
   // Helper to delete/cancel a route trip log
   const handleDeleteDriverTrip = async (employeeName: string, tripId: string) => {
-    if (!confirm('¿Estás seguro de eliminar este viaje de carga de la lista?')) return;
+    if (!(await appConfirm('¿Estás seguro de eliminar este viaje de carga de la lista?', { title: 'Eliminar Viaje', confirmLabel: 'Sí, eliminar', destructive: true }))) return;
     setActionLoading(true);
     const today = getLocalDateString();
     try {
@@ -1750,7 +1755,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
     }
 
     const confirmMsg = `¿Estás seguro de eliminar el registro de fondo de caja, asistencia o asignación de los ${selectedEmployees.length} empleados seleccionados? Esto restablecerá su estado de caja y turno para hoy.`;
-    if (!confirm(confirmMsg)) return;
+    if (!(await appConfirm(confirmMsg, { title: 'Borrado Masivo', confirmLabel: 'Sí, restablecer', destructive: true }))) return;
 
     setActionLoading(true);
     const today = getLocalDateString();
@@ -1855,7 +1860,7 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
   // Delete/reset all cash float / entries for today
   const handleResetAllFloats = async () => {
     const confirmMsg = `¿Estás seguro de restablecer o eliminar el registro de fondo de caja, asistencia y asignación de TODOS los empleados de la lista de hoy?`;
-    if (!confirm(confirmMsg)) return;
+    if (!(await appConfirm(confirmMsg, { title: 'Restablecer Todos los Fondos', confirmLabel: 'Sí, restablecer todo', destructive: true }))) return;
 
     setActionLoading(true);
     const today = getLocalDateString();

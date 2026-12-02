@@ -37,6 +37,7 @@ CREATE TABLE public.customers (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   name TEXT NOT NULL,
   address TEXT,
+  neighborhood TEXT,
   phone TEXT, 
   tier TEXT DEFAULT 'frequent',
   geolocation_url TEXT,
@@ -55,6 +56,8 @@ CREATE TABLE public.orders (
   assigned_to_name TEXT, -- Nombre del repartidor
   assigned_route TEXT, -- Ruta asignada (ej. '1.- Santa Cruz')
   payment_method TEXT DEFAULT 'cash', -- 'cash', 'transfer', 'card', 'borrowed'
+  is_borrowed BOOLEAN DEFAULT false,
+  borrowed_jugs_count INTEGER DEFAULT 0,
   borrowed_paid BOOLEAN DEFAULT false,
   borrowed_paid_at TIMESTAMP WITH TIME ZONE,
   borrowed_status TEXT,
@@ -62,6 +65,8 @@ CREATE TABLE public.orders (
   transfer_validated_by TEXT,
   transfer_validated_at TIMESTAMP WITH TIME ZONE,
   transfer_reference TEXT,
+  phone TEXT,
+  notes TEXT,
   delivery_lat DECIMAL(10, 7),
   delivery_lng DECIMAL(10, 7),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
@@ -161,7 +166,7 @@ BEGIN
     new.id,
     COALESCE(new.raw_user_meta_data->>'full_name', 'Nuevo Usuario'),
     new.email,
-    CASE WHEN COALESCE(new.raw_user_meta_data->>'role', 'driver') = 'client' THEN 'driver' ELSE COALESCE(new.raw_user_meta_data->>'role', 'driver') END,
+    COALESCE(new.raw_user_meta_data->>'role', 'client'),
     COALESCE(new.raw_user_meta_data->>'phone', '')
   );
   RETURN NEW;
@@ -209,8 +214,12 @@ COMMIT;
 -- simplemente copia y ejecuta estas líneas en tu SQL Editor de Supabase:
 -- ======================================================
 
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS neighborhood TEXT;
+
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS assigned_route TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_method TEXT DEFAULT 'cash';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS is_borrowed BOOLEAN DEFAULT false;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS borrowed_jugs_count INTEGER DEFAULT 0;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS borrowed_paid BOOLEAN DEFAULT false;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS borrowed_paid_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS borrowed_status TEXT;
@@ -218,6 +227,8 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS transfer_validated BOOLEAN DE
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS transfer_validated_by TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS transfer_validated_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS transfer_reference TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS notes TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_lat DECIMAL(10, 7);
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_lng DECIMAL(10, 7);
 
@@ -227,6 +238,22 @@ ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_attendan
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_approved BOOLEAN DEFAULT false;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_approved_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_approved_by TEXT;
+
+-- Corregir trigger de registro para respetar el rol 'client' al crear cuenta
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.employees (auth_id, name, email, role, phone)
+  VALUES (
+    new.id,
+    COALESCE(new.raw_user_meta_data->>'full_name', 'Nuevo Usuario'),
+    new.email,
+    COALESCE(new.raw_user_meta_data->>'role', 'client'),
+    COALESCE(new.raw_user_meta_data->>'phone', '')
+  );
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Recargar el esquema en PostgREST
 NOTIFY pgrst, 'reload schema';
