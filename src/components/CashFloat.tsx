@@ -515,14 +515,17 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
             itemsLower.includes('[método de pago: transfer]') || 
             itemsLower.includes('[método de pago: transferencia]') || 
             itemsLower.includes('[payment_method: transfer') ||
-            itemsLower.includes('(transferencia)') ||
-            itemsLower.includes('transferencia');
+            itemsLower.includes('(transferencia)');
 
           const isCard =
             pmLower === 'card' ||
             pmLower === 'tarjeta' ||
             itemsLower.includes('[método de pago: tarjeta]') ||
             itemsLower.includes('[payment_method: card');
+
+          const isCarryOverRemainder =
+            itemsLower.includes('[saldo restante fiado') ||
+            itemsLower.includes('[saldo restante del adeudo]');
 
           if (isRecoveredLoan) {
             if (!isRecoveredToday) {
@@ -538,9 +541,11 @@ export default function CashFloat({ userRole, userName }: CashFloatProps) {
               salesSummary[name].recoveredLoansCount += 1;
             }
           } else if (isLoan) {
-            // Strict rule: Unpaid loans MUST NOT be added to cash sales!
-            salesSummary[name].loansTotal += Number(o.total_price || 0);
-            salesSummary[name].loansCount += 1;
+            // Strict rule: Unpaid loans MUST NOT be added to cash sales, and carry-over remainders from partial payments are not new loans given today
+            if (!isCarryOverRemainder) {
+              salesSummary[name].loansTotal += Number(o.total_price || 0);
+              salesSummary[name].loansCount += 1;
+            }
           } else if (isTransfer || isCard) {
             // Transfers and card payments go directly to bank account, not to driver cash
             salesSummary[name].transferTotal += Number(o.total_price || 0);

@@ -88,8 +88,9 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
       if (error) throw error;
 
       if (data) {
-        // Filter specifically for transfer sales
+        // Filter specifically for delivered/collected transfer sales (exclude pending, assigned, cancelled, pickups)
         const transferOrders = data.filter((o: any) => {
+          if (o.status !== 'delivered') return false;
           const pm = String(o.payment_method || '').toLowerCase();
           const items = String(o.items || '').toLowerCase();
           return (
@@ -98,7 +99,7 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
             items.includes('[método de pago: transfer]') ||
             items.includes('[método de pago: transferencia]') ||
             items.includes('[payment_method: transfer') ||
-            items.includes('transferencia')
+            items.includes('(transferencia)')
           );
         }).map((o: any) => {
           const itemsStr = String(o.items || '');
@@ -244,8 +245,12 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
     }
   };
 
-  // Handle validating a transfer (Permitido tanto a Administrador como a Repartidor)
+  // Handle validating a transfer (Exclusivo para Administrador y Supervisor)
   const handleValidateTransfer = async (order: TransferOrder, refCode?: string) => {
+    if (!isAdminOrSupervisor) {
+      alert('Solo un Administrador o Supervisor puede validar depósitos bancarios.');
+      return;
+    }
     setValidatingId(order.id);
     try {
       const nowIso = new Date().toISOString();
@@ -637,7 +642,7 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
                     <td className="py-4 px-6 text-right whitespace-nowrap">
                       {isVal ? (
                         <span className="text-[10px] font-bold text-slate-400 italic">✓ Avalada</span>
-                      ) : (
+                      ) : isAdminOrSupervisor ? (
                         <button
                           onClick={() => {
                             setReferenceModalOrder(t);
@@ -649,6 +654,10 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
                           <ShieldCheck size={12} />
                           <span>Avalar Pago</span>
                         </button>
+                      ) : (
+                        <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 italic">
+                          En espera de validación
+                        </span>
                       )}
                     </td>
                   </tr>

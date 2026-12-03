@@ -499,9 +499,10 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
       };
     }).reverse();
 
-    const scopedList = getScopedSalesList();
+    const scopedList = getScopedSalesList().filter(sale => !isUnpaidLoan(sale));
     scopedList.forEach(sale => {
-      const saleDateStr = sale.created_at ? getLocalDateString(sale.created_at) : '';
+      const effectiveTimestamp = sale.borrowed_paid_at || sale.created_at;
+      const saleDateStr = effectiveTimestamp ? getLocalDateString(effectiveTimestamp) : '';
       const foundDay = last7Days.find(d => d.dateStr === saleDateStr);
       if (foundDay) {
         foundDay.sales += Number(sale.total_price || sale.amount || 0);
@@ -831,7 +832,7 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
             payment_method: 'cash',
             assigned_to: order.assigned_to || null,
             assigned_to_name: order.assigned_to_name || collectorName,
-            created_at: nowIso
+            created_at: order.created_at || nowIso
           };
 
           let { error: insertErr } = await supabase

@@ -240,10 +240,20 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
 
   // Extract count of jugs from items text or column
   const getJugsCount = (order: BorrowedOrder): number => {
-    if (order.borrowed_jugs_count && Number(order.borrowed_jugs_count) > 0) {
+    const itemsStr = order.items || '';
+    if (
+      order.borrowed_jugs_count !== undefined &&
+      order.borrowed_jugs_count !== null &&
+      (Number(order.borrowed_jugs_count) > 0 || itemsStr.includes('[ABONO PARCIAL]'))
+    ) {
       return Number(order.borrowed_jugs_count);
     }
-    const itemsStr = order.items || '';
+    const matchPartialSplit =
+      itemsStr.match(/\[GARRAFONES CUBIERTOS:\s*(\d+)\]/i) ||
+      itemsStr.match(/\[GARRAFONES PENDIENTES:\s*(\d+)\]/i);
+    if (matchPartialSplit && matchPartialSplit[1] !== undefined) {
+      return parseInt(matchPartialSplit[1], 10);
+    }
     const matchBorrowed = itemsStr.match(/\[GARRAFONES PRESTADOS FIADOS:\s*(\d+)\]/i) ||
                           itemsStr.match(/\[GARRAFONES PRESTADOS:\s*(\d+)\]/i) ||
                           itemsStr.match(/\[borrowed_jugs_count:\s*(\d+)\]/i);
@@ -327,8 +337,14 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
       const notesTag = paymentNotes.trim() ? ` [Nota: ${paymentNotes.trim()}]` : '';
       const collectorName = userName || 'Repartidor';
 
+      const totalJugs = getJugsCount(selectedOrder);
+      const paidJugs = isPartial
+        ? Math.min(totalJugs, Math.floor((paidAmt / originalTotal) * totalJugs))
+        : totalJugs;
+      const remainingJugs = isPartial ? Math.max(1, totalJugs - paidJugs) : 0;
+
       const updatedItems = isPartial
-        ? `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paidAmt} de $${originalTotal} (${methodLabel})] [ABONO PARCIAL] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]${notesTag}`
+        ? `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paidAmt} de $${originalTotal} (${methodLabel})] [ABONO PARCIAL] [GARRAFONES CUBIERTOS: ${paidJugs}] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]${notesTag}`
         : `${selectedOrder.items} [PAGO GARRAFONES FIADOS REGISTRADO: $${paidAmt} (${methodLabel})] [COBRADO POR: ${collectorName}] [FECHA COBRO: ${todayMx}] [${todayIso}]${notesTag}`;
 
       // 1. Try full update with optional columns (updating total_price to the actual amount collected)
@@ -339,6 +355,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
           total_price: paidAmt,
           payment_method: paymentMethod,
           items: updatedItems,
+          borrowed_jugs_count: paidJugs,
           borrowed_paid: true,
           borrowed_status: 'paid',
           borrowed_paid_at: nowIso
@@ -360,10 +377,10 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
         if (safeRes.error) throw safeRes.error;
       }
 
-      // 3. If partial payment, create a new pending_payment order for the unpaid balance
+      // 3. If partial payment, create a new pending_payment order for the unpaid balance preserving original loan date
       if (isPartial && remainder > 0) {
-        const remainingJugs = getJugsCount(selectedOrder);
-        const remainderItems = `${selectedOrder.items} [SALDO RESTANTE FIADO: $${remainder}] [is_borrowed: true]`;
+        const originalCreatedAt = selectedOrder.created_at || nowIso;
+        const remainderItems = `${selectedOrder.items} [SALDO RESTANTE FIADO: $${remainder}] [GARRAFONES PENDIENTES: ${remainingJugs}] [is_borrowed: true]`;
         const remainderPayload: any = {
           customer_name: selectedOrder.customer_name,
           address: selectedOrder.address || 'Planta / Ruta',
@@ -377,7 +394,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
           borrowed_paid: false,
           borrowed_status: 'pending',
           assigned_to_name: selectedOrder.assigned_to_name || collectorName,
-          created_at: nowIso
+          created_at: originalCreatedAt
         };
 
         const remRes = await supabase.from('orders').insert([remainderPayload]);
@@ -390,7 +407,7 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
             status: 'pending_payment',
             source: 'local',
             assigned_to_name: remainderPayload.assigned_to_name,
-            created_at: nowIso
+            created_at: originalCreatedAt
           }]);
           if (safeRem.error) throw safeRem.error;
         }

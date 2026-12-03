@@ -746,7 +746,7 @@ export default function POS({ userRole, userName: propUserName }: POSProps) {
             payment_method: 'cash',
             assigned_to: order.assigned_to,
             assigned_to_name: order.assigned_to_name || collectorName,
-            created_at: nowIso
+            created_at: order.created_at || nowIso
           });
 
           if (insertErr) throw insertErr;
