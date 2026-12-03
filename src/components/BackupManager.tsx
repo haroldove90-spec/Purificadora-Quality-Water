@@ -24,7 +24,7 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
 import { getLocalDateString } from '../utils/nameHelper';
-import { showAppToast } from '../utils/appDialogs';
+import { showAppToast, appConfirm } from '../utils/appDialogs';
 
 interface ModuleConfig {
   id: string;
@@ -47,6 +47,7 @@ export default function BackupManager() {
   const [mappedColumns, setMappedColumns] = useState<string[]>([]);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [isExportingFull, setIsExportingFull] = useState<boolean>(false);
+  const [isRestoringFull, setIsRestoringFull] = useState<boolean>(false);
   const [importStatus, setImportStatus] = useState<{ success?: boolean; message?: string } | null>(null);
   const [dragActive, setDragActive] = useState<boolean>(false);
 
@@ -83,6 +84,27 @@ export default function BackupManager() {
         'assigned_to_name': 'assigned_to_name',
         'repartidor_id': 'assigned_to',
         'assigned_to': 'assigned_to',
+        'ruta': 'assigned_route',
+        'assigned_route': 'assigned_route',
+        'método_pago': 'payment_method',
+        'metodo_pago': 'payment_method',
+        'payment_method': 'payment_method',
+        'is_borrowed': 'is_borrowed',
+        'borrowed_jugs_count': 'borrowed_jugs_count',
+        'borrowed_paid': 'borrowed_paid',
+        'borrowed_paid_at': 'borrowed_paid_at',
+        'borrowed_status': 'borrowed_status',
+        'transfer_validated': 'transfer_validated',
+        'transfer_validated_by': 'transfer_validated_by',
+        'transfer_validated_at': 'transfer_validated_at',
+        'transfer_reference': 'transfer_reference',
+        'teléfono': 'phone',
+        'telefono': 'phone',
+        'phone': 'phone',
+        'notas': 'notes',
+        'notes': 'notes',
+        'delivery_lat': 'delivery_lat',
+        'delivery_lng': 'delivery_lng',
         'fecha': 'created_at',
         'created_at': 'created_at'
       }
@@ -101,6 +123,9 @@ export default function BackupManager() {
         'cliente': 'name',
         'dirección': 'address',
         'direccion': 'address',
+        'address': 'address',
+        'colonia': 'neighborhood',
+        'neighborhood': 'neighborhood',
         'teléfono': 'phone',
         'telefono': 'phone',
         'phone': 'phone',
@@ -167,6 +192,13 @@ export default function BackupManager() {
         'break_end': 'break_end',
         'salida': 'check_out',
         'check_out': 'check_out',
+        'last_location': 'last_location',
+        'supervisor_attendance_approved': 'supervisor_attendance_approved',
+        'supervisor_attendance_approved_at': 'supervisor_attendance_approved_at',
+        'supervisor_attendance_approved_by': 'supervisor_attendance_approved_by',
+        'supervisor_cash_approved': 'supervisor_cash_approved',
+        'supervisor_cash_approved_at': 'supervisor_cash_approved_at',
+        'supervisor_cash_approved_by': 'supervisor_cash_approved_by',
         'fecha_registro': 'created_at',
         'created_at': 'created_at'
       }
@@ -390,6 +422,94 @@ export default function BackupManager() {
       showAppToast(`Error al generar el respaldo completo: ${e.message}`, 'error');
     } finally {
       setIsExportingFull(false);
+    }
+  };
+
+  // RESTORE FULL DATABASE SNAPSHOT FROM 1-CLICK JSON BUNDLE
+  const handleRestoreFullBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      showAppToast('Selecciona un archivo de respaldo completo con extensión .json.', 'warning');
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+
+      if (!parsed || typeof parsed !== 'object' || !parsed.tables || typeof parsed.tables !== 'object') {
+        showAppToast('El archivo JSON no tiene el formato válido de Respaldo Completo de QualityWater.', 'error');
+        return;
+      }
+
+      const validTables = modules.filter(m => Array.isArray(parsed.tables[m.tableName]));
+      const totalRows = validTables.reduce((acc, m) => acc + parsed.tables[m.tableName].length, 0);
+
+      if (validTables.length === 0 || totalRows === 0) {
+        showAppToast('El archivo de respaldo no contiene registros para restaurar.', 'warning');
+        return;
+      }
+
+      const confirmed = await appConfirm(
+        `Se restaurarán ${totalRows} registros distribuidos en ${validTables.length} tablas desde "${file.name}".\n\nLos registros con el mismo ID se actualizarán y los faltantes se volverán a insertar.`,
+        {
+          title: 'Restaurar Respaldo Completo',
+          confirmLabel: 'Sí, restaurar respaldo',
+          cancelLabel: 'Cancelar',
+          destructive: false
+        }
+      );
+      if (!confirmed) return;
+
+      setIsRestoringFull(true);
+      let restoredCount = 0;
+      const failedTables: string[] = [];
+
+      for (const mod of validTables) {
+        const rows: any[] = parsed.tables[mod.tableName] || [];
+        if (rows.length === 0) continue;
+
+        try {
+          const chunkSize = 100;
+          for (let i = 0; i < rows.length; i += chunkSize) {
+            const chunk = rows.slice(i, i + chunkSize);
+            const { error } = await supabase.from(mod.tableName).upsert(chunk);
+            if (error) throw error;
+            restoredCount += chunk.length;
+          }
+        } catch (tableErr: any) {
+          console.warn(`Error restaurando tabla ${mod.tableName}:`, tableErr.message);
+          failedTables.push(mod.displayName);
+        }
+      }
+
+      try {
+        await supabase.from('notifications_log').insert([{
+          title: '🔄 Restauración Integral Completada',
+          message: `Se restauraron ${restoredCount} registros desde el respaldo JSON completo.`,
+          type: 'system',
+          user_role: 'admin'
+        }]);
+      } catch (_) {}
+
+      await fetchCounts();
+
+      if (failedTables.length > 0) {
+        showAppToast(
+          `Se restauraron ${restoredCount} registros, con advertencias en: ${failedTables.join(', ')}.`,
+          'warning',
+          6500
+        );
+      } else {
+        showAppToast(`Restauración completa exitosa: ${restoredCount} registros procesados.`, 'success');
+      }
+    } catch (err: any) {
+      showAppToast(`Error al leer o restaurar el respaldo JSON: ${err.message}`, 'error');
+    } finally {
+      setIsRestoringFull(false);
     }
   };
 
@@ -635,6 +755,33 @@ export default function BackupManager() {
         if (record.is_read !== undefined && record.is_read !== null) {
           record.is_read = String(record.is_read).toLowerCase() === 'true';
         }
+        if (record.borrowed_jugs_count !== undefined && record.borrowed_jugs_count !== null) {
+          record.borrowed_jugs_count = parseInt(String(record.borrowed_jugs_count).replace(/[^0-9-]/g, ''), 10) || 0;
+        }
+        if (record.delivery_lat !== undefined && record.delivery_lat !== null) {
+          const parsedLat = parseFloat(String(record.delivery_lat));
+          record.delivery_lat = isNaN(parsedLat) ? null : parsedLat;
+        }
+        if (record.delivery_lng !== undefined && record.delivery_lng !== null) {
+          const parsedLng = parseFloat(String(record.delivery_lng));
+          record.delivery_lng = isNaN(parsedLng) ? null : parsedLng;
+        }
+        for (const boolField of [
+          'is_borrowed',
+          'borrowed_paid',
+          'transfer_validated',
+          'supervisor_attendance_approved',
+          'supervisor_cash_approved'
+        ]) {
+          if (record[boolField] !== undefined && record[boolField] !== null) {
+            record[boolField] = String(record[boolField]).toLowerCase() === 'true';
+          }
+        }
+        if (typeof record.last_location === 'string' && record.last_location.trim()) {
+          try {
+            record.last_location = JSON.parse(record.last_location);
+          } catch (_) {}
+        }
 
         if (Object.keys(record).length > 0) {
           mappedRecords.push(record);
@@ -724,12 +871,25 @@ export default function BackupManager() {
           <div className="flex flex-wrap items-center gap-3 self-start md:self-center shrink-0">
             <button
               onClick={handleExportFullBackup}
-              disabled={isExportingFull}
+              disabled={isExportingFull || isRestoringFull}
               className="bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 flex items-center gap-2 shadow-xl shadow-sky-500/25 cursor-pointer disabled:opacity-60"
             >
               {isExportingFull ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
               {isExportingFull ? 'Generando...' : 'Respaldo Completo (1 Clic)'}
             </button>
+            <label
+              className={`bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 hover:bg-emerald-500/30 hover:text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 flex items-center gap-2 shadow-lg ${isRestoringFull ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}
+            >
+              {isRestoringFull ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+              {isRestoringFull ? 'Restaurando...' : 'Restaurar JSON'}
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleRestoreFullBackup}
+                disabled={isRestoringFull}
+                className="hidden"
+              />
+            </label>
             <button 
               onClick={fetchCounts}
               className="bg-slate-800/80 border border-slate-700/50 text-slate-300 hover:text-white px-5 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all active:scale-95 hover:bg-slate-800 flex items-center gap-2 shadow-lg cursor-pointer"

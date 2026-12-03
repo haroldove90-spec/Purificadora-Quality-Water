@@ -146,7 +146,7 @@ export default function Dashboard({ userRole }: { userRole: string | null }) {
       const { data, error } = await supabase
         .from('employees')
         .select('id, name, role')
-        .eq('role', 'driver')
+        .in('role', ['driver', 'repartidor', 'chofer', 'Repartidor', 'Chofer'])
         .eq('status', 'active');
       if (error) throw error;
       if (data) {

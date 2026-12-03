@@ -50,44 +50,6 @@ import {
   Cell
 } from 'recharts';
 
-const SALES_DATA = [
-  { day: 'Lun', sales: 4500, orders: 42 },
-  { day: 'Mar', sales: 5200, orders: 48 },
-  { day: 'Mie', sales: 4800, orders: 45 },
-  { day: 'Jue', sales: 6100, orders: 55 },
-  { day: 'Vie', sales: 5900, orders: 53 },
-  { day: 'Sab', sales: 7200, orders: 65 },
-  { day: 'Dom', sales: 4000, orders: 38 },
-];
-
-const CHANNEL_DATA = [
-  { name: 'WhatsApp', value: 45, color: '#0ea5e9' },
-  { name: 'Ruta 1 (Norte)', value: 25, color: '#6366f1' },
-  { name: 'Ruta 2 (Sur)', value: 20, color: '#8b5cf6' },
-  { name: 'Mostrador', value: 10, color: '#f43f5e' },
-];
-
-const GLOBAL_SALES = [
-  { id: 'T-9821', customer: 'Abarrotes Doña Mari', amount: 450, method: 'Efectivo', time: '14:20', items: '10 Garrafones' },
-  { id: 'T-9822', customer: 'Residencial Latitud', amount: 1250, method: 'Transferencia', time: '14:45', items: '25 Garrafones' },
-  { id: 'T-9823', customer: 'Gimnasio Sport City', amount: 360, method: 'Efectivo', time: '15:10', items: '8 Garrafones' },
-  { id: 'T-9824', customer: 'Venta Mostrador', amount: 90, method: 'Efectivo', time: '15:30', items: '2 Garrafones' },
-  { id: 'T-9825', customer: 'Oficinas BBVA', amount: 2400, method: 'Transferencia', time: '16:00', items: '50 Garrafones' },
-];
-
-const SELLER_PERFORMANCE = [
-  { name: 'Carlos Ruiz', sales: 8420, orders: 24, efficiency: '98%', status: 'active' },
-  { name: 'Mario Santos', sales: 7150, orders: 19, efficiency: '94%', status: 'active' },
-  { name: 'Ana Lopez', sales: 4200, orders: 12, efficiency: '100%', status: 'on_break' },
-];
-
-const CLIENT_MANAGEMENT = [
-  { id: 'C1', name: 'Residencial Latitud', neighborhood: 'Santa Fe', tier: 'VIP', totalOrders: 145, lastActivity: 'Hoy' },
-  { id: 'C2', name: 'Abarrotes Doña Mari', neighborhood: 'Polanco', tier: 'Frecuente', totalOrders: 82, lastActivity: 'Ayer' },
-  { id: 'C3', name: 'Gimnasio Sport City', neighborhood: 'Roma Norte', tier: 'Frecuente', totalOrders: 45, lastActivity: 'Hace 3 días' },
-  { id: 'C4', name: 'Oficinas BBVA', neighborhood: 'Juarez', tier: 'VIP', totalOrders: 12, lastActivity: 'Hoy' },
-];
-
 type Tab = 'metrics' | 'sales' | 'customers' | 'driver_sales' | 'plant_cut' | 'employee_sales';
 
 interface FinancesProps {

@@ -52,7 +52,6 @@ import BorrowedJugs from './components/BorrowedJugs';
 import TransferSales from './components/TransferSales';
 import SmartSupabaseButton from './components/SmartSupabaseButton';
 import ErrorBoundary from './components/ErrorBoundary';
-import AppDialogHost from './components/AppDialogHost';
 import { normalizeEmployeeName } from './utils/nameHelper';
 
 import Lobby from './components/Lobby';
@@ -873,17 +872,11 @@ export default function App() {
   const navItems = getNavItems();
 
   if (!session) {
-    return (
-      <>
-        <AppDialogHost />
-        <Lobby onSelectRole={handleRoleSelection} />
-      </>
-    );
+    return <Lobby onSelectRole={handleRoleSelection} />;
   }
 
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-300 ${darkMode ? 'dark bg-slate-950 text-slate-100' : 'text-slate-800 bg-[#f1f5f9]'}`}>
-      <AppDialogHost />
       
       {/* Background overlay for mobile when sidebar is open */}
       {isSidebarOpen && (

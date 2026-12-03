@@ -159,8 +159,8 @@ export default function ClientStatus({ userRole, userName }: ClientStatusProps) 
   const fetchCustomerAddress = async () => {
     if (!userName) return;
     try {
-      const { data } = await supabase.from('customers').select('name, address, neighborhood');
-      const match = (data || []).find(c => c.name && namesMatch(c.name, userName));
+      const { data } = await supabase.from('customers').select('*');
+      const match = (data || []).find((c: any) => c.name && namesMatch(c.name, userName));
       if (match) {
         const resolved = [match.address, match.neighborhood].filter(Boolean).join(', ').trim();
         if (resolved) setDeliveryAddress(prev => prev || resolved);
