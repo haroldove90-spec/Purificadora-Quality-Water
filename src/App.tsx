@@ -1095,7 +1095,7 @@ export default function App() {
                  activeView === 'attendance' ? <Attendance userRole={currentRoleView} userName={userName} /> :
                  activeView === 'cash_float' ? <CashFloat userRole={currentRoleView} userName={userName} /> :
                  activeView === 'quality' ? <QualityLog userRole={currentRoleView} userName={userName} /> :
-                 activeView === 'route' ? <DeliveryRoute userRole={currentRoleView} userName={userName} /> :
+                 activeView === 'route' ? <DeliveryRoute userRole={currentRoleView} userName={userName} employeeId={employeeDBId} authUserId={session?.user?.id || null} /> :
                  activeView === 'client_status' ? <ClientStatus userRole={currentRoleView} userName={userName} /> :
                  activeView === 'notifications' ? <Notifications userRole={currentRoleView} /> :
                  activeView === 'manual' ? <Manual role={currentRoleView} /> :

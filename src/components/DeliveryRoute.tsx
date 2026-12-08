@@ -47,9 +47,47 @@ const generateOrderUUID = () => {
   });
 };
 
-export default function DeliveryRoute({ userRole, userName }: { userRole?: string | null; userName?: string | null } = {}) {
+const normalizeLookupText = (str?: string | null): string => {
+  if (!str) return '';
+  return str
+    .replace(/^🔄\s*\[RECOGER\]\s*/i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const driverNamesFlexMatch = (a?: string | null, b?: string | null): boolean => {
+  if (!a || !b) return false;
+  if (namesMatch(a, b)) return true;
+  const na = normalizeLookupText(a);
+  const nb = normalizeLookupText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const tokensA = na.split(' ').filter(t => t.length > 1);
+  const tokensB = nb.split(' ').filter(t => t.length > 1);
+  if (tokensA.length >= 2 && tokensB.length >= 2) {
+    const [shorter, longer] = tokensA.length <= tokensB.length ? [tokensA, tokensB] : [tokensB, tokensA];
+    if (shorter.every(t => longer.includes(t))) return true;
+  }
+  return false;
+};
+
+export default function DeliveryRoute({
+  userRole,
+  userName,
+  employeeId,
+  authUserId
+}: {
+  userRole?: string | null;
+  userName?: string | null;
+  employeeId?: string | null;
+  authUserId?: string | null;
+} = {}) {
   const [deliveries, setDeliveries] = useState<Order[]>([]);
   const [customersList, setCustomersList] = useState<any[]>([]);
+  const [resolvedDriverIdentity, setResolvedDriverIdentity] = useState<{ ids: string[]; names: string[] }>({ ids: [], names: [] });
   const [loading, setLoading] = useState(true);
   const [selectedDelivery, setSelectedDelivery] = useState<string | null>(null);
   const [jugsReceived, setJugsReceived] = useState(0);
@@ -120,8 +158,20 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
   const driverId = '00000000-0000-0000-0000-000000000000'; 
   const { openNavigation } = useDriverRoute(driverId);
 
+  const findCustomerForOrder = (customerName?: string | null) => {
+    const target = normalizeLookupText(customerName);
+    if (!target) return undefined;
+    return (
+      customersList.find(c => normalizeLookupText(c.name) === target) ||
+      customersList.find(c => {
+        const cn = normalizeLookupText(c.name);
+        return Boolean(cn) && (target.endsWith(cn) || cn.endsWith(target));
+      })
+    );
+  };
+
   const handleOpenNavigation = (order: Order) => {
-    const clientMatch = customersList.find(c => c.name === order.customer_name);
+    const clientMatch = findCustomerForOrder(order.customer_name);
     if (clientMatch?.geolocation_url) {
       console.log('Navegando a través del enlace de ubicación guardado:', clientMatch.geolocation_url);
       openExternalLink(clientMatch.geolocation_url);
@@ -130,23 +180,115 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
     }
   };
 
+  const getDriverSessionIdentifiers = () => {
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    let email = '';
+
+    const pushId = (v?: string | null) => {
+      const cleaned = (v || '').trim();
+      if (cleaned && cleaned !== '00000000-0000-0000-0000-000000000000') {
+        ids.add(cleaned.toLowerCase());
+      }
+    };
+    const pushName = (v?: string | null) => {
+      const cleaned = (v || '').trim();
+      if (cleaned) names.add(cleaned);
+    };
+
+    pushId(employeeId);
+    pushId(authUserId);
+    pushName(userName);
+
+    try {
+      const saved = localStorage.getItem('qw_session');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        pushId(parsed?.employee_id);
+        pushId(parsed?.user_id);
+        pushName(parsed?.user_name);
+      }
+    } catch (_) {}
+
+    try {
+      const backup = localStorage.getItem('quality_water_session_backup');
+      if (backup) {
+        const parsed = JSON.parse(backup);
+        pushId(parsed?.employeeDBId);
+        pushId(parsed?.session?.user?.id);
+        pushName(parsed?.userName);
+        pushName(parsed?.session?.user?.user_metadata?.full_name);
+        if (parsed?.session?.user?.email) {
+          email = String(parsed.session.user.email).trim().toLowerCase();
+        }
+      }
+    } catch (_) {}
+
+    return { ids: Array.from(ids), names: Array.from(names), email };
+  };
+
   const fetchDeliveries = async () => {
     setLoading(true);
     try {
-      // Cargamos registros de clientes para ver Alias y Geounicaciones en vivo
-      const { data: custData } = await supabase.from('customers').select('*');
-      if (custData) {
+      // Cargamos registros de clientes para ver Alias y Geolocalizaciones en vivo (con respaldo offline)
+      const { data: custData, error: custError } = await supabase.from('customers').select('*');
+      if (custError) {
+        console.warn('Fallo al cargar catálogo de clientes en Mi Ruta:', custError);
+        try {
+          const cachedCust = localStorage.getItem('cached_delivery_customers') || localStorage.getItem('pos_cache_customers');
+          if (cachedCust) {
+            setCustomersList(JSON.parse(cachedCust));
+          }
+        } catch (_) {}
+      } else if (custData) {
         setCustomersList(custData);
+        try {
+          localStorage.setItem('cached_delivery_customers', JSON.stringify(custData));
+        } catch (_) {}
       }
 
-      // Si es admin o supervisor, cargar lista de repartidores registrados
-      if (isRealAdminOrSupervisor) {
-        const { data: empData } = await supabase
+      // Resolver identidad canónica del repartidor en la tabla employees (ID + auth_id + nombre registrado)
+      try {
+        const sessionIds = getDriverSessionIdentifiers();
+        const resolvedIds = new Set<string>(sessionIds.ids);
+        const resolvedNames = new Set<string>(sessionIds.names);
+
+        const { data: empList } = await supabase
           .from('employees')
-          .select('*')
-          .in('role', ['driver', 'repartidor'])
+          .select('id, auth_id, name, email, role')
           .order('name');
-        if (empData) setAvailableDrivers(empData);
+
+        if (empList && empList.length > 0) {
+          if (isRealAdminOrSupervisor) {
+            const driverRoles = new Set(['driver', 'repartidor', 'chofer', 'conductor']);
+            setAvailableDrivers(
+              empList.filter(e => driverRoles.has(String(e.role || '').trim().toLowerCase()))
+            );
+          }
+
+          const matchedEmp = empList.find(e => {
+            const eid = String(e.id || '').trim().toLowerCase();
+            const eAuth = String(e.auth_id || '').trim().toLowerCase();
+            const eEmail = String(e.email || '').trim().toLowerCase();
+            if (eid && resolvedIds.has(eid)) return true;
+            if (eAuth && resolvedIds.has(eAuth)) return true;
+            if (sessionIds.email && eEmail && eEmail === sessionIds.email) return true;
+            return sessionIds.names.some(n => driverNamesFlexMatch(e.name, n));
+          });
+
+          if (matchedEmp) {
+            if (matchedEmp.id) resolvedIds.add(String(matchedEmp.id).trim().toLowerCase());
+            if (matchedEmp.auth_id) resolvedIds.add(String(matchedEmp.auth_id).trim().toLowerCase());
+            if (matchedEmp.name) resolvedNames.add(String(matchedEmp.name).trim());
+          }
+        }
+
+        setResolvedDriverIdentity({
+          ids: Array.from(resolvedIds),
+          names: Array.from(resolvedNames)
+        });
+      } catch (empErr) {
+        console.warn('No se pudo resolver la identidad del repartidor en employees:', empErr);
       }
 
       // Restricción: Órdenes activas (sin importar fecha) + entregadas de los últimos 2 días anteriores
@@ -190,6 +332,10 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
       if (cached) {
         setDeliveries(JSON.parse(cached));
       }
+      const cachedCust = localStorage.getItem('cached_delivery_customers') || localStorage.getItem('pos_cache_customers');
+      if (cachedCust) {
+        setCustomersList(JSON.parse(cachedCust));
+      }
     } catch (_) {}
 
     fetchDeliveries();
@@ -210,7 +356,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
     return () => {
       supabase.removeChannel(subscription);
     };
-  }, []);
+  }, [userName, employeeId, authUserId]);
 
   const getDriverRouteName = () => {
     const saved = localStorage.getItem('qw_session');
@@ -1105,20 +1251,52 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
   };
 
   const loggedInDriver = getLoggedInDriverName();
+  const sessionIdentifiers = getDriverSessionIdentifiers();
+  const driverIdSet = new Set<string>([
+    ...sessionIdentifiers.ids,
+    ...resolvedDriverIdentity.ids
+  ]);
+  const driverNameList = Array.from(
+    new Set<string>([
+      ...(loggedInDriver ? [loggedInDriver] : []),
+      ...sessionIdentifiers.names,
+      ...resolvedDriverIdentity.names
+    ].filter(Boolean))
+  );
 
-  // Filtrar estrictamente si pertenece al chofer (o permitir al admin supervisar cualquier chofer)
+  // Filtrar estrictamente si pertenece al chofer (por ID o por nombre normalizado) o permitir al admin supervisar cualquier chofer
   const driverDeliveries = deliveries.filter(d => {
     if (isRealAdminOrSupervisor) {
       if (selectedDriverFilter === 'all') return true;
-      return namesMatch(d.assigned_to_name, selectedDriverFilter);
+      const selectedDriverObj = availableDrivers.find(drv => drv.name === selectedDriverFilter);
+      const assignedToId = String(d.assigned_to || '').trim().toLowerCase();
+      if (selectedDriverObj) {
+        const drvId = String(selectedDriverObj.id || '').trim().toLowerCase();
+        const drvAuth = String(selectedDriverObj.auth_id || '').trim().toLowerCase();
+        if (assignedToId && (assignedToId === drvId || (drvAuth && assignedToId === drvAuth))) {
+          return true;
+        }
+      }
+      return driverNamesFlexMatch(d.assigned_to_name, selectedDriverFilter) ||
+             driverNamesFlexMatch(d.assigned_to, selectedDriverFilter);
     }
-    // Si no hay chofer logueado (sesión vacía o demo), se muestra todo
-    if (!loggedInDriver) return true;
+    // Si no hay identificador de chofer logueado (sesión vacía o demo), se muestra todo
+    if (driverIdSet.size === 0 && driverNameList.length === 0) return true;
 
-    // El chofer ve pedidos estrictamente asignados a su nombre, o pedidos tomados por él
-    return namesMatch(d.assigned_to_name, loggedInDriver) || 
-           namesMatch(d.assigned_to, loggedInDriver) ||
-           (Boolean(d.notes) && typeof d.notes === 'string' && d.notes.toLowerCase().includes(loggedInDriver.toLowerCase()));
+    // 1. Coincidencia directa por UUID del repartidor (employees.id o auth_id)
+    const assignedToId = String(d.assigned_to || '').trim().toLowerCase();
+    if (assignedToId && driverIdSet.has(assignedToId)) {
+      return true;
+    }
+
+    // 2. Coincidencia por nombre normalizado / coincidencia flexible o notas del pedido
+    const normalizedNotes = normalizeLookupText(typeof d.notes === 'string' ? d.notes : '');
+    return driverNameList.some(candidate => {
+      if (driverNamesFlexMatch(d.assigned_to_name, candidate)) return true;
+      if (driverNamesFlexMatch(d.assigned_to, candidate)) return true;
+      const candNorm = normalizeLookupText(candidate);
+      return Boolean(normalizedNotes && candNorm && normalizedNotes.includes(candNorm));
+    });
   });
 
   // Dividir en Active (incluyendo pickup_assigned, assigned, pending, pickup_pending) vs Completed (Últimos 2 días)
@@ -1891,7 +2069,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
 
           <div className="space-y-3">
             {displayedDeliveries.map((delivery) => {
-              const clientMatch = customersList.find(c => c.name === delivery.customer_name || delivery.customer_name.endsWith(c.name));
+              const clientMatch = findCustomerForOrder(delivery.customer_name);
               const isCompleted = delivery.status === 'delivered' || delivery.status === 'pickup_confirmed';
               return (
                 <div 
@@ -1987,7 +2165,7 @@ export default function DeliveryRoute({ userRole, userName }: { userRole?: strin
 
           <div className="bg-white p-6 rounded-3xl border-2 border-sky-100 shadow-xl shadow-sky-900/5">
             {(() => {
-              const currentClientMatch = customersList.find(c => c.name === currentDelivery?.customer_name);
+              const currentClientMatch = findCustomerForOrder(currentDelivery?.customer_name);
               return (
                 <div className="flex justify-between items-start mb-6">
                   <div className="flex-1 pr-4">
