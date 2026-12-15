@@ -18,7 +18,8 @@ import {
   User,
   ArrowUpDown,
   Plus,
-  MapPin
+  MapPin,
+  X
 } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { exportToPDF } from '../utils/pdfExport';
@@ -74,6 +75,20 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
   const [newNotes, setNewNotes] = useState<string>('');
   const [isSubmittingNew, setIsSubmittingNew] = useState<boolean>(false);
   const [employeesList, setEmployeesList] = useState<string[]>([]);
+  const [customersList, setCustomersList] = useState<any[]>([]);
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState<boolean>(false);
+
+  const getFilteredCustomers = (query: string) => {
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return customersList.slice(0, 10);
+    return customersList.filter(c => {
+      const name = (c.name || '').toLowerCase();
+      const alias = (c.alias || '').toLowerCase();
+      const addr = (c.address || '').toLowerCase();
+      const phone = (c.phone || '').replace(/\D/g, '');
+      return name.includes(q) || alias.includes(q) || addr.includes(q) || phone.includes(q);
+    }).slice(0, 15);
+  };
 
   const isAdminOrSupervisor = userRole === 'admin' || userRole === 'supervisor';
 
@@ -147,6 +162,21 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
     };
     fetchEmployees();
 
+    const fetchCustomers = async () => {
+      try {
+        const cached = localStorage.getItem('cached_delivery_customers') || localStorage.getItem('pos_cache_customers');
+        if (cached) setCustomersList(JSON.parse(cached));
+        const { data } = await supabase.from('customers').select('*').order('name');
+        if (data) {
+          setCustomersList(data);
+          try {
+            localStorage.setItem('cached_delivery_customers', JSON.stringify(data));
+          } catch (_) {}
+        }
+      } catch (_) {}
+    };
+    fetchCustomers();
+
     const channel = supabase
       .channel('transfer_sales_realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
@@ -169,6 +199,7 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
     setNewAssignedRoute('1.- Santa Cruz');
     setNewReference('');
     setNewNotes('');
+    setShowCustomerDropdown(false);
   };
 
   const handleCreateTransferOrder = async () => {
@@ -779,7 +810,10 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
                   </div>
                 </div>
                 <button
-                  onClick={() => setShowNewTransferModal(false)}
+                  onClick={() => {
+                    setShowCustomerDropdown(false);
+                    setShowNewTransferModal(false);
+                  }}
                   className="p-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   ✕
@@ -787,17 +821,97 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
               </div>
 
               <div className="space-y-3">
-                <div>
+                <div className="relative">
                   <label className="text-[10px] font-black uppercase text-slate-500 tracking-wider block mb-1">
                     Nombre del Cliente *
                   </label>
-                  <input
-                    type="text"
-                    placeholder="Ej. Restaurante Los Portales / Lic. Roberto"
-                    value={newCustomerName}
-                    onChange={(e) => setNewCustomerName(e.target.value)}
-                    className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Buscar cliente registrado o escribir nombre libre..."
+                      value={newCustomerName}
+                      onFocus={() => setShowCustomerDropdown(true)}
+                      onChange={(e) => {
+                        setNewCustomerName(e.target.value);
+                        setShowCustomerDropdown(true);
+                      }}
+                      className="w-full p-3 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {newCustomerName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewCustomerName('');
+                          setShowCustomerDropdown(false);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+
+                    {/* Dropdown sugerencias clientes */}
+                    <AnimatePresence>
+                      {showCustomerDropdown && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 4 }}
+                          className="absolute left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-[120] max-h-52 overflow-y-auto"
+                        >
+                          <div className="bg-slate-100 dark:bg-slate-800 p-2 px-3 text-[9px] font-black uppercase text-slate-500 dark:text-slate-400 flex items-center justify-between border-b border-slate-200 dark:border-slate-700">
+                            <span>Clientes Registrados ({getFilteredCustomers(newCustomerName).length})</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomerDropdown(false)}
+                              className="text-[10px] font-bold text-indigo-600 hover:underline"
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                          {getFilteredCustomers(newCustomerName).length === 0 ? (
+                            <div className="p-3 text-xs italic text-slate-500 text-center">
+                              Sin coincidencias. Se registrará como cliente libre.
+                            </div>
+                          ) : (
+                            getFilteredCustomers(newCustomerName).map(c => (
+                              <button
+                                key={c.id || c.name}
+                                type="button"
+                                onClick={() => {
+                                  setNewCustomerName(c.name);
+                                  if (c.address || c.neighborhood) {
+                                    setNewAddress([c.address, c.neighborhood].filter(Boolean).join(', '));
+                                  }
+                                  setShowCustomerDropdown(false);
+                                }}
+                                className="w-full text-left p-3 hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 last:border-none transition-colors"
+                              >
+                                <div className="min-w-0 pr-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="font-bold text-xs text-slate-800 dark:text-white uppercase truncate">{c.name}</p>
+                                    {c.alias && (
+                                      <span className="bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[8px] font-black px-1.5 py-0.5 rounded uppercase shrink-0">
+                                        {c.alias}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                    {[c.address, c.neighborhood].filter(Boolean).join(', ') || 'Sin dirección registrada'}
+                                  </p>
+                                </div>
+                                {c.phone && (
+                                  <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 shrink-0 font-bold">
+                                    {c.phone}
+                                  </span>
+                                )}
+                              </button>
+                            ))
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">

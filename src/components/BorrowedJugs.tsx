@@ -76,6 +76,20 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
   const [newNotes, setNewNotes] = useState<string>('');
   const [isSubmittingNew, setIsSubmittingNew] = useState<boolean>(false);
   const [employeesList, setEmployeesList] = useState<string[]>([]);
+  const [customersList, setCustomersList] = useState<any[]>([]);
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState<boolean>(false);
+
+  const getFilteredCustomers = (query: string) => {
+    const q = (query || '').toLowerCase().trim();
+    if (!q) return customersList.slice(0, 10);
+    return customersList.filter(c => {
+      const name = (c.name || '').toLowerCase();
+      const alias = (c.alias || '').toLowerCase();
+      const addr = (c.address || '').toLowerCase();
+      const phone = (c.phone || '').replace(/\D/g, '');
+      return name.includes(q) || alias.includes(q) || addr.includes(q) || phone.includes(q);
+    }).slice(0, 15);
+  };
 
   const normalizedUser = useMemo(() => {
     return userName ? normalizeEmployeeName(userName) : '';
@@ -168,6 +182,21 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
       } catch (_) {}
     };
     fetchEmployees();
+
+    const fetchCustomers = async () => {
+      try {
+        const cached = localStorage.getItem('cached_delivery_customers') || localStorage.getItem('pos_cache_customers');
+        if (cached) setCustomersList(JSON.parse(cached));
+        const { data } = await supabase.from('customers').select('*').order('name');
+        if (data) {
+          setCustomersList(data);
+          try {
+            localStorage.setItem('cached_delivery_customers', JSON.stringify(data));
+          } catch (_) {}
+        }
+      } catch (_) {}
+    };
+    fetchCustomers();
 
     const channel = supabase
       .channel('borrowed_jugs_realtime')
@@ -1012,7 +1041,10 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
                   </div>
                 </div>
                 <button
-                  onClick={() => setShowNewBorrowedModal(false)}
+                  onClick={() => {
+                    setShowCustomerDropdown(false);
+                    setShowNewBorrowedModal(false);
+                  }}
                   className="p-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   <X size={18} />
@@ -1020,17 +1052,98 @@ export default function BorrowedJugs({ userRole = 'admin', userName }: BorrowedJ
               </div>
 
               <div className="space-y-3">
-                <div>
+                <div className="relative">
                   <label className="text-[10px] font-black uppercase text-slate-500 tracking-wider block mb-1">
                     Nombre del Cliente *
                   </label>
-                  <input
-                    type="text"
-                    placeholder="Ej. Tienda Doña Mary / Juan Pérez"
-                    value={newCustomerName}
-                    onChange={(e) => setNewCustomerName(e.target.value)}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-xs text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Buscar cliente registrado o escribir nombre libre..."
+                      value={newCustomerName}
+                      onFocus={() => setShowCustomerDropdown(true)}
+                      onChange={(e) => {
+                        setNewCustomerName(e.target.value);
+                        setShowCustomerDropdown(true);
+                      }}
+                      className="w-full p-3 pr-8 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-xs text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                    {newCustomerName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewCustomerName('');
+                          setShowCustomerDropdown(false);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+
+                    {/* Dropdown sugerencias clientes */}
+                    <AnimatePresence>
+                      {showCustomerDropdown && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 4 }}
+                          className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-[120] max-h-52 overflow-y-auto"
+                        >
+                          <div className="bg-slate-100 p-2 px-3 text-[9px] font-black uppercase text-slate-500 flex items-center justify-between border-b border-slate-200">
+                            <span>Clientes Registrados ({getFilteredCustomers(newCustomerName).length})</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomerDropdown(false)}
+                              className="text-[10px] font-bold text-amber-600 hover:underline"
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                          {getFilteredCustomers(newCustomerName).length === 0 ? (
+                            <div className="p-3 text-xs italic text-slate-500 text-center">
+                              Sin coincidencias. Se registrará como cliente libre.
+                            </div>
+                          ) : (
+                            getFilteredCustomers(newCustomerName).map(c => (
+                              <button
+                                key={c.id || c.name}
+                                type="button"
+                                onClick={() => {
+                                  setNewCustomerName(c.name);
+                                  if (c.phone) setNewPhone(c.phone);
+                                  if (c.address || c.neighborhood) {
+                                    setNewAddress([c.address, c.neighborhood].filter(Boolean).join(', '));
+                                  }
+                                  setShowCustomerDropdown(false);
+                                }}
+                                className="w-full text-left p-3 hover:bg-amber-50 flex items-center justify-between border-b border-slate-100 last:border-none transition-colors"
+                              >
+                                <div className="min-w-0 pr-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="font-bold text-xs text-slate-800 uppercase truncate">{c.name}</p>
+                                    {c.alias && (
+                                      <span className="bg-amber-100 text-amber-800 text-[8px] font-black px-1.5 py-0.5 rounded uppercase shrink-0">
+                                        {c.alias}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                    {[c.address, c.neighborhood].filter(Boolean).join(', ') || 'Sin dirección registrada'}
+                                  </p>
+                                </div>
+                                {c.phone && (
+                                  <span className="text-[10px] font-mono text-amber-600 shrink-0 font-bold">
+                                    {c.phone}
+                                  </span>
+                                )}
+                              </button>
+                            ))
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">

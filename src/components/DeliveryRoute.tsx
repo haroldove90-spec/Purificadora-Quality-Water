@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import { 
   MapPin, 
   Navigation, 
@@ -110,6 +110,7 @@ export default function DeliveryRoute({
   const [directSaleTransferRef, setDirectSaleTransferRef] = useState('');
   const [directSaleEmptiesReceived, setDirectSaleEmptiesReceived] = useState(0);
   const [directSaleSubmitting, setDirectSaleSubmitting] = useState(false);
+  const [showDirectSaleCustomerDropdown, setShowDirectSaleCustomerDropdown] = useState(false);
 
   // Estados para Tomar / Agendar Nuevo Pedido en Ruta (para entrega hoy o programada)
   const [showTakeOrderModal, setShowTakeOrderModal] = useState(false);
@@ -121,6 +122,20 @@ export default function DeliveryRoute({
   const [takeOrderNotes, setTakeOrderNotes] = useState('');
   const [takeOrderPaymentMethod, setTakeOrderPaymentMethod] = useState<'cash' | 'transfer' | 'borrowed'>('cash');
   const [takeOrderSubmitting, setTakeOrderSubmitting] = useState(false);
+  const [showTakeOrderCustomerDropdown, setShowTakeOrderCustomerDropdown] = useState(false);
+
+  // Filtro de clientes registrados para modales de repartidor
+  const getFilteredCustomers = (query: string) => {
+    const q = normalizeLookupText(query);
+    if (!q) return customersList.slice(0, 10);
+    return customersList.filter(c => {
+      const name = normalizeLookupText(c.name);
+      const alias = normalizeLookupText(c.alias);
+      const addr = normalizeLookupText(c.address);
+      const phone = (c.phone || '').replace(/\D/g, '');
+      return name.includes(q) || (alias && alias.includes(q)) || (addr && addr.includes(q)) || phone.includes(q);
+    }).slice(0, 15);
+  };
 
   // Estados para Auditoría de Ruta del Administrador / Supervisor
   const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>('all');
@@ -856,6 +871,7 @@ export default function DeliveryRoute({
       setDirectSalePaymentMethod('cash');
       setDirectSaleTransferRef('');
       setDirectSaleEmptiesReceived(0);
+      setShowDirectSaleCustomerDropdown(false);
       setShowDirectSaleModal(false);
 
       await fetchDeliveries();
@@ -964,6 +980,7 @@ export default function DeliveryRoute({
       setTakeOrderDeliveryTime('Hoy en la tarde');
       setTakeOrderNotes('');
       setTakeOrderPaymentMethod('cash');
+      setShowTakeOrderCustomerDropdown(false);
       setShowTakeOrderModal(false);
 
       await fetchDeliveries();
@@ -1498,7 +1515,10 @@ export default function DeliveryRoute({
                 </div>
               </div>
               <button
-                onClick={() => setShowDirectSaleModal(false)}
+                onClick={() => {
+                  setShowDirectSaleCustomerDropdown(false);
+                  setShowDirectSaleModal(false);
+                }}
                 className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-xl bg-slate-100 dark:bg-slate-800 transition-colors"
               >
                 <X size={20} />
@@ -1594,14 +1614,95 @@ export default function DeliveryRoute({
               <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
                 2. Datos del Cliente / Lugar (Opcional)
               </label>
-              <div className="space-y-2">
-                <input
-                  type="text"
-                  value={directSaleCustomerName}
-                  onChange={e => setDirectSaleCustomerName(e.target.value)}
-                  placeholder="Nombre o Alias (Ejem: Doña Martha, Taller Mecánico, etc.)"
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 rounded-xl text-xs font-bold text-slate-800 dark:text-white outline-none focus:border-sky-500"
-                />
+              <div className="space-y-2 relative">
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={directSaleCustomerName}
+                    onFocus={() => setShowDirectSaleCustomerDropdown(true)}
+                    onChange={e => {
+                      setDirectSaleCustomerName(e.target.value);
+                      setShowDirectSaleCustomerDropdown(true);
+                    }}
+                    placeholder="Buscar cliente registrado o escribir nombre libre..."
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 pr-8 rounded-xl text-xs font-bold text-slate-800 dark:text-white outline-none focus:border-sky-500"
+                  />
+                  {directSaleCustomerName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectSaleCustomerName('');
+                        setShowDirectSaleCustomerDropdown(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+
+                  {/* Dropdown sugerencias clientes registrados */}
+                  <AnimatePresence>
+                    {showDirectSaleCustomerDropdown && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 4 }}
+                        className="absolute left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-[120] max-h-52 overflow-y-auto"
+                      >
+                        <div className="bg-slate-100 dark:bg-slate-800 p-2 px-3 text-[9px] font-black uppercase text-slate-500 dark:text-slate-400 flex items-center justify-between border-b border-slate-200 dark:border-slate-700">
+                          <span>Clientes Registrados ({getFilteredCustomers(directSaleCustomerName).length})</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowDirectSaleCustomerDropdown(false)}
+                            className="text-[10px] font-bold text-sky-600 hover:underline"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+                        {getFilteredCustomers(directSaleCustomerName).length === 0 ? (
+                          <div className="p-3 text-xs italic text-slate-500 text-center">
+                            Sin coincidencias. Se registrará como cliente libre.
+                          </div>
+                        ) : (
+                          getFilteredCustomers(directSaleCustomerName).map(c => (
+                            <button
+                              key={c.id || c.name}
+                              type="button"
+                              onClick={() => {
+                                setDirectSaleCustomerName(c.name);
+                                if (c.address || c.neighborhood) {
+                                  setDirectSaleAddress([c.address, c.neighborhood].filter(Boolean).join(', '));
+                                }
+                                setShowDirectSaleCustomerDropdown(false);
+                              }}
+                              className="w-full text-left p-3 hover:bg-sky-50 dark:hover:bg-slate-800 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 last:border-none transition-colors"
+                            >
+                              <div className="min-w-0 pr-2">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="font-bold text-xs text-slate-800 dark:text-white uppercase truncate">{c.name}</p>
+                                  {c.alias && (
+                                    <span className="bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[8px] font-black px-1.5 py-0.5 rounded uppercase shrink-0">
+                                      {c.alias}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                  {[c.address, c.neighborhood].filter(Boolean).join(', ') || 'Sin dirección registrada'}
+                                </p>
+                              </div>
+                              {c.phone && (
+                                <span className="text-[10px] font-mono text-sky-500 shrink-0 font-bold">
+                                  {c.phone}
+                                </span>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
                 <input
                   type="text"
                   value={directSaleAddress}
@@ -1751,7 +1852,10 @@ export default function DeliveryRoute({
                 </div>
               </div>
               <button
-                onClick={() => setShowTakeOrderModal(false)}
+                onClick={() => {
+                  setShowTakeOrderCustomerDropdown(false);
+                  setShowTakeOrderModal(false);
+                }}
                 className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-xl bg-slate-100 dark:bg-slate-800 transition-colors"
               >
                 <X size={20} />
@@ -1832,17 +1936,98 @@ export default function DeliveryRoute({
                 2. Datos del Cliente y Ubicación
               </label>
 
-              <div>
+              <div className="relative">
                 <label className="text-[9px] font-black uppercase tracking-wider text-slate-500 block mb-1">
                   Nombre del Cliente *
                 </label>
-                <input
-                  type="text"
-                  value={takeOrderCustomerName}
-                  onChange={e => setTakeOrderCustomerName(e.target.value)}
-                  placeholder="Ej: Sra. Carmen López"
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-500"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={takeOrderCustomerName}
+                    onFocus={() => setShowTakeOrderCustomerDropdown(true)}
+                    onChange={e => {
+                      setTakeOrderCustomerName(e.target.value);
+                      setShowTakeOrderCustomerDropdown(true);
+                    }}
+                    placeholder="Buscar cliente registrado o escribir nombre libre..."
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3 pr-8 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-500"
+                  />
+                  {takeOrderCustomerName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTakeOrderCustomerName('');
+                        setShowTakeOrderCustomerDropdown(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+
+                  {/* Dropdown sugerencias clientes */}
+                  <AnimatePresence>
+                    {showTakeOrderCustomerDropdown && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 4 }}
+                        className="absolute left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden z-[120] max-h-52 overflow-y-auto"
+                      >
+                        <div className="bg-slate-100 dark:bg-slate-800 p-2 px-3 text-[9px] font-black uppercase text-slate-500 dark:text-slate-400 flex items-center justify-between border-b border-slate-200 dark:border-slate-700">
+                          <span>Clientes Registrados ({getFilteredCustomers(takeOrderCustomerName).length})</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowTakeOrderCustomerDropdown(false)}
+                            className="text-[10px] font-bold text-emerald-600 hover:underline"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+                        {getFilteredCustomers(takeOrderCustomerName).length === 0 ? (
+                          <div className="p-3 text-xs italic text-slate-500 text-center">
+                            Sin coincidencias. Se registrará como cliente libre.
+                          </div>
+                        ) : (
+                          getFilteredCustomers(takeOrderCustomerName).map(c => (
+                            <button
+                              key={c.id || c.name}
+                              type="button"
+                              onClick={() => {
+                                setTakeOrderCustomerName(c.name);
+                                if (c.phone) setTakeOrderPhone(c.phone);
+                                if (c.address || c.neighborhood) {
+                                  setTakeOrderAddress([c.address, c.neighborhood].filter(Boolean).join(', '));
+                                }
+                                setShowTakeOrderCustomerDropdown(false);
+                              }}
+                              className="w-full text-left p-3 hover:bg-emerald-50 dark:hover:bg-slate-800 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 last:border-none transition-colors"
+                            >
+                              <div className="min-w-0 pr-2">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="font-bold text-xs text-slate-800 dark:text-white uppercase truncate">{c.name}</p>
+                                  {c.alias && (
+                                    <span className="bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[8px] font-black px-1.5 py-0.5 rounded uppercase shrink-0">
+                                      {c.alias}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                  {[c.address, c.neighborhood].filter(Boolean).join(', ') || 'Sin dirección registrada'}
+                                </p>
+                              </div>
+                              {c.phone && (
+                                <span className="text-[10px] font-mono text-emerald-600 shrink-0 font-bold">
+                                  {c.phone}
+                                </span>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
