@@ -1,39 +1,27 @@
 -- ======================================================
--- SCRIPT FINAL DE BASE DE DATOS QUALITYWATER (VERSIÓN SUPREMA)
+-- SCRIPT DE BASE DE DATOS QUALITYWATER (100% SEGURO - SIN BORRAR DATOS)
 -- ======================================================
--- Instrucciones para corregir el error de RLS:
--- 1. Copia TODO el contenido de este archivo.
--- 2. Ve al SQL Editor en tu panel de Supabase.
--- 3. Haz click en "+ New Query".
--- 4. PEGA este código y presiona el botón "RUN".
+-- Este script NO contiene ningún DROP TABLE ni DELETE.
+-- Conserva todos los clientes, pedidos, ventas y asistencias existentes.
+-- Si una tabla ya existe, la mantiene intacta y agrega columnas faltantes.
+-- Si una tabla no existe, la crea desde cero.
 -- ======================================================
 
--- 1. LIMPIEZA TOTAL
-DROP TABLE IF EXISTS public.profiles CASCADE;
-DROP TABLE IF EXISTS public.employees CASCADE;
-DROP TABLE IF EXISTS public.customers CASCADE;
-DROP TABLE IF EXISTS public.orders CASCADE;
-DROP TABLE IF EXISTS public.products CASCADE;
-DROP TABLE IF EXISTS public.daily_attendance CASCADE;
-DROP TABLE IF EXISTS public.quality_logs CASCADE;
-DROP TABLE IF EXISTS public.notifications_log CASCADE;
+-- 1. CREACIÓN SEGURA DE TABLAS (SI NO EXISTEN)
 
--- 2. CREACIÓN DE TABLAS
-
-CREATE TABLE public.employees (
+CREATE TABLE IF NOT EXISTS public.employees (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  auth_id UUID REFERENCES auth.users ON DELETE CASCADE,
+  auth_id UUID UNIQUE,
   name TEXT NOT NULL,
   email TEXT,
   role TEXT NOT NULL DEFAULT 'client', 
   phone TEXT,
   avatar_url TEXT,
   status TEXT DEFAULT 'active',
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
-  UNIQUE(auth_id)
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE TABLE public.customers (
+CREATE TABLE IF NOT EXISTS public.customers (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   name TEXT NOT NULL,
   address TEXT,
@@ -44,18 +32,18 @@ CREATE TABLE public.customers (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE TABLE public.orders (
+CREATE TABLE IF NOT EXISTS public.orders (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   customer_name TEXT NOT NULL,
   address TEXT NOT NULL,
   items TEXT NOT NULL,
   total_price DECIMAL(10, 2) DEFAULT 0,
-  status TEXT DEFAULT 'pending', -- 'pending', 'assigned', 'delivered', 'cancelled', 'pending_payment'
-  source TEXT DEFAULT 'whatsapp', -- 'local', 'phone', 'whatsapp'
-  assigned_to UUID, -- ID del repartidor
-  assigned_to_name TEXT, -- Nombre del repartidor
-  assigned_route TEXT, -- Ruta asignada (ej. '1.- Santa Cruz')
-  payment_method TEXT DEFAULT 'cash', -- 'cash', 'transfer', 'card', 'borrowed'
+  status TEXT DEFAULT 'pending',
+  source TEXT DEFAULT 'whatsapp',
+  assigned_to UUID,
+  assigned_to_name TEXT,
+  assigned_route TEXT,
+  payment_method TEXT DEFAULT 'cash',
   is_borrowed BOOLEAN DEFAULT false,
   borrowed_jugs_count INTEGER DEFAULT 0,
   borrowed_paid BOOLEAN DEFAULT false,
@@ -72,7 +60,7 @@ CREATE TABLE public.orders (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE TABLE public.products (
+CREATE TABLE IF NOT EXISTS public.products (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   name TEXT NOT NULL,
   description TEXT,
@@ -81,7 +69,7 @@ CREATE TABLE public.products (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE TABLE public.daily_attendance (
+CREATE TABLE IF NOT EXISTS public.daily_attendance (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   user_id TEXT, 
   user_name TEXT NOT NULL,
@@ -92,20 +80,17 @@ CREATE TABLE public.daily_attendance (
   break_end TIMESTAMP WITH TIME ZONE,
   check_out TIMESTAMP WITH TIME ZONE,
   last_location JSONB,
-  
-  -- Columnas para la validación y confirmación del Supervisor
   supervisor_attendance_approved BOOLEAN DEFAULT false,
   supervisor_attendance_approved_at TIMESTAMP WITH TIME ZONE,
   supervisor_attendance_approved_by TEXT,
   supervisor_cash_approved BOOLEAN DEFAULT false,
   supervisor_cash_approved_at TIMESTAMP WITH TIME ZONE,
   supervisor_cash_approved_by TEXT,
-
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now(),
-  UNIQUE(user_name, work_date) 
+  UNIQUE(user_name, work_date)
 );
 
-CREATE TABLE public.quality_logs (
+CREATE TABLE IF NOT EXISTS public.quality_logs (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   supervisor_name TEXT NOT NULL,
   volume_received DECIMAL(10,2),
@@ -115,7 +100,7 @@ CREATE TABLE public.quality_logs (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
-CREATE TABLE public.notifications_log (
+CREATE TABLE IF NOT EXISTS public.notifications_log (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   title TEXT NOT NULL,
   message TEXT,
@@ -125,97 +110,18 @@ CREATE TABLE public.notifications_log (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
--- 3. DESACTIVAR RLS COMPLETAMENTE PARA DESARROLLO
--- Esto es lo que soluciona el error "violates row-level security policy"
-ALTER TABLE public.employees DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.customers DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.orders DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.products DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.daily_attendance DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.quality_logs DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.notifications_log DISABLE ROW LEVEL SECURITY;
+-- 2. ASEGURAR COLUMNAS FALTANTES EN TABLAS PREEXISTENTES (SIN AFECTAR DATOS)
 
--- 4. OTORGAR PERMISOS MASIVOS
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-GRANT ALL ON SCHEMA public TO anon;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;
-
--- 5. REALTIME (Configuración Simplificada)
-DROP PUBLICATION IF EXISTS supabase_realtime;
-CREATE PUBLICATION supabase_realtime FOR ALL TABLES;
-
--- 6. DATOS INICIALES (Demo)
-INSERT INTO public.products (name, description, price) VALUES 
-('Garrafón 20L', 'Agua purificada certificada, envase de 20 litros.', 55.00),
-('Garrafón 10L', 'Agua purificada certificada, envase de 10 litros.', 35.00),
-('Botella 1.5L (Paquete 6)', 'Paquete de 6 botellas de 1.5 litros.', 72.00);
-
--- 7. REFRESCAR SISTEMA
-NOTIFY pgrst, 'reload schema';
-
--- 8. AUTOMATIZACIÓN DE PERFILES (EMPLEADOS/CLIENTES)
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO public.employees (auth_id, name, email, role, phone)
-  VALUES (
-    new.id,
-    COALESCE(new.raw_user_meta_data->>'full_name', 'Nuevo Usuario'),
-    new.email,
-    COALESCE(new.raw_user_meta_data->>'role', 'client'),
-    COALESCE(new.raw_user_meta_data->>'phone', '')
-  );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- Trigger para creación automática de perfil
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-
--- 9. CONFIGURACIÓN DE STORAGE (AVATARS)
--- Nota: Asegúrate de crear el bucket 'avatars' manualmente en el panel de Supabase y ponerlo como PUBLIC
--- Estas políticas permiten que cualquier usuario logueado suba su propia foto
-
-BEGIN;
-  -- Eliminar políticas previas si ya existen para evitar errores al volver a correr el script
-  DROP POLICY IF EXISTS "Permitir subida de avatars a usuarios autenticados" ON storage.objects;
-  DROP POLICY IF EXISTS "Permitir actualización de propios avatars" ON storage.objects;
-  DROP POLICY IF EXISTS "Avatars públicos para lectura" ON storage.objects;
-
-  -- Política para permitir subir archivos
-  CREATE POLICY "Permitir subida de avatars a usuarios autenticados" 
-  ON storage.objects FOR INSERT 
-  TO authenticated 
-  WITH CHECK (bucket_id = 'avatars');
-
-  -- Política para permitir actualizar su propio avatar
-  CREATE POLICY "Permitir actualización de propios avatars" 
-  ON storage.objects FOR UPDATE 
-  TO authenticated 
-  USING (bucket_id = 'avatars');
-
-  -- Política para lectura pública (si el bucket no es ya público por defecto)
-  CREATE POLICY "Avatars públicos para lectura" 
-  ON storage.objects FOR SELECT 
-  TO public 
-  USING (bucket_id = 'avatars');
-COMMIT;
-
--- ======================================================
--- SCRIPT DE ACTUALIZACIÓN RÁPIDA (MIGRACIÓN IN SITU)
--- Si YA tienes tu base de datos funcionando con datos y NO deseas borrarlos,
--- simplemente copia y ejecuta estas líneas en tu SQL Editor de Supabase:
--- ======================================================
-
+-- Customers
 ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS neighborhood TEXT;
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'frequent';
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS geolocation_url TEXT;
 
+-- Orders
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'whatsapp';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS assigned_to UUID;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS assigned_to_name TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS assigned_route TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_method TEXT DEFAULT 'cash';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS is_borrowed BOOLEAN DEFAULT false;
@@ -232,6 +138,16 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS notes TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_lat DECIMAL(10, 7);
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_lng DECIMAL(10, 7);
 
+-- Employees
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS auth_id UUID;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'client';
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+
+-- Daily Attendance
+ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS user_id TEXT;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_attendance_approved BOOLEAN DEFAULT false;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_attendance_approved_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_attendance_approved_by TEXT;
@@ -239,7 +155,58 @@ ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_app
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_approved_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.daily_attendance ADD COLUMN IF NOT EXISTS supervisor_cash_approved_by TEXT;
 
--- Corregir trigger de registro para respetar el rol 'client' al crear cuenta
+-- 3. DESACTIVAR RLS PARA EVITAR ERRORES DE PERMISOS
+ALTER TABLE public.employees DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.customers DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.orders DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.products DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_attendance DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quality_logs DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications_log DISABLE ROW LEVEL SECURITY;
+
+-- 4. OTORGAR PERMISOS COMPLETOS
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON SCHEMA public TO anon;
+GRANT ALL ON SCHEMA public TO authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+
+-- 5. REALTIME SEGURO
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    CREATE PUBLICATION supabase_realtime FOR ALL TABLES;
+  ELSE
+    ALTER PUBLICATION supabase_realtime ADD TABLE 
+      public.employees, 
+      public.customers, 
+      public.orders, 
+      public.products, 
+      public.daily_attendance, 
+      public.quality_logs, 
+      public.notifications_log;
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
+
+-- 6. INSERTAR PRODUCTOS SOLO SI NO EXISTEN (SIN DUPLICAR NI BORRAR)
+INSERT INTO public.products (name, description, price)
+SELECT 'Garrafón 20L', 'Agua purificada certificada, envase de 20 litros.', 55.00
+WHERE NOT EXISTS (SELECT 1 FROM public.products WHERE name = 'Garrafón 20L');
+
+INSERT INTO public.products (name, description, price)
+SELECT 'Garrafón 10L', 'Agua purificada certificada, envase de 10 litros.', 35.00
+WHERE NOT EXISTS (SELECT 1 FROM public.products WHERE name = 'Garrafón 10L');
+
+INSERT INTO public.products (name, description, price)
+SELECT 'Botella 1.5L (Paquete 6)', 'Paquete de 6 botellas de 1.5 litros.', 72.00
+WHERE NOT EXISTS (SELECT 1 FROM public.products WHERE name = 'Botella 1.5L (Paquete 6)');
+
+-- 7. TRIGGER AUTOMÁTICO DE USUARIOS (CREA O ACTUALIZA PERFIL SIN BORRAR NADA)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -250,11 +217,19 @@ BEGIN
     new.email,
     COALESCE(new.raw_user_meta_data->>'role', 'client'),
     COALESCE(new.raw_user_meta_data->>'phone', '')
-  );
+  )
+  ON CONFLICT (auth_id) DO UPDATE SET
+    name = EXCLUDED.name,
+    email = EXCLUDED.email,
+    phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.employees.phone);
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- Recargar el esquema en PostgREST
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- 8. REFRESCAR ESQUEMA EN POSTGREST
 NOTIFY pgrst, 'reload schema';
--- ======================================================
