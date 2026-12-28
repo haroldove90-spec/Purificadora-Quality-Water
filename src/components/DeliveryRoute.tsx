@@ -106,7 +106,7 @@ export default function DeliveryRoute({
   const [directSaleCustomerName, setDirectSaleCustomerName] = useState('');
   const [directSaleAddress, setDirectSaleAddress] = useState('');
   const [directSaleItems, setDirectSaleItems] = useState<{ [productId: string]: number }>({});
-  const [directSalePaymentMethod, setDirectSalePaymentMethod] = useState<'cash' | 'transfer' | 'borrowed'>('cash');
+  const [directSalePaymentMethod, setDirectSalePaymentMethod] = useState<'cash' | 'transfer' | 'borrowed' | 'gift'>('cash');
   const [directSaleTransferRef, setDirectSaleTransferRef] = useState('');
   const [directSaleEmptiesReceived, setDirectSaleEmptiesReceived] = useState(0);
   const [directSaleSubmitting, setDirectSaleSubmitting] = useState(false);
@@ -120,7 +120,7 @@ export default function DeliveryRoute({
   const [takeOrderItems, setTakeOrderItems] = useState<{ [productId: string]: number }>({});
   const [takeOrderDeliveryTime, setTakeOrderDeliveryTime] = useState('Hoy en la tarde');
   const [takeOrderNotes, setTakeOrderNotes] = useState('');
-  const [takeOrderPaymentMethod, setTakeOrderPaymentMethod] = useState<'cash' | 'transfer' | 'borrowed'>('cash');
+  const [takeOrderPaymentMethod, setTakeOrderPaymentMethod] = useState<'cash' | 'transfer' | 'borrowed' | 'gift'>('cash');
   const [takeOrderSubmitting, setTakeOrderSubmitting] = useState(false);
   const [showTakeOrderCustomerDropdown, setShowTakeOrderCustomerDropdown] = useState(false);
 
@@ -793,11 +793,14 @@ export default function DeliveryRoute({
 
       const isBorrowed = directSalePaymentMethod === 'borrowed';
       const isTrf = directSalePaymentMethod === 'transfer';
+      const isGift = directSalePaymentMethod === 'gift';
       const totalJugsCount = totalRegularSold + totalSmallSold;
       const baseItems = itemsTextParts.join(', ');
       
       let finalItems = `${baseItems} [VENTA DIRECTA EN RUTA]`;
-      if (isBorrowed) {
+      if (isGift) {
+        finalItems = `${baseItems} [OBSEQUIO/REGALO] [VENTA DIRECTA EN RUTA]`;
+      } else if (isBorrowed) {
         finalItems = `${baseItems} [GARRAFONES PRESTADOS FIADOS: ${totalJugsCount}] [is_borrowed: true]`;
       } else if (isTrf) {
         const refStr = directSaleTransferRef.trim() ? ` [Ref: ${directSaleTransferRef.trim()}]` : '';
@@ -809,10 +812,10 @@ export default function DeliveryRoute({
         customer_name: directSaleCustomerName.trim() || 'Cliente en Ruta (Venta Directa)',
         address: directSaleAddress.trim() || 'Reparto / Venta en Calle',
         items: finalItems,
-        total_price: calculatedTotal,
+        total_price: isGift ? 0 : calculatedTotal,
         status: isBorrowed ? 'pending_payment' : 'delivered',
         source: 'route',
-        payment_method: isBorrowed ? 'Garrafones Prestados' : (isTrf ? 'transfer' : 'cash'),
+        payment_method: isGift ? 'Obsequio / Regalo' : (isBorrowed ? 'Garrafones Prestados' : (isTrf ? 'transfer' : 'cash')),
         transfer_reference: isTrf ? (directSaleTransferRef.trim() || null) : null,
         is_borrowed: isBorrowed,
         borrowed_jugs_count: isBorrowed ? totalJugsCount : 0,
@@ -845,7 +848,15 @@ export default function DeliveryRoute({
 
       // Notificaciones
       try {
-        if (isTrf) {
+        if (isGift) {
+          await supabase.from('notifications_log').insert([{
+            title: '🎁 Garrafón de Obsequio en Ruta',
+            message: `${driverName} entregó ${totalJugsCount} garrafón(es) de obsequio a ${orderPayload.customer_name}. Total: $0.00.`,
+            type: 'sale',
+            user_role: 'admin',
+            is_read: false
+          }]);
+        } else if (isTrf) {
           await supabase.from('notifications_log').insert([{
             title: '💳 Venta por Transferencia en Ruta',
             message: `${driverName} cobró $${calculatedTotal} por transferencia de ${orderPayload.customer_name}${directSaleTransferRef ? ` (Ref: ${directSaleTransferRef})` : ''}.`,
@@ -875,7 +886,11 @@ export default function DeliveryRoute({
       setShowDirectSaleModal(false);
 
       await fetchDeliveries();
-      alert(`✅ ¡Venta en calle registrada con éxito por $${calculatedTotal.toFixed(2)}!\n\nLos garrafones se descontaron de tu viaje activo y se sumaron a tu corte.`);
+      if (isGift) {
+        alert(`🎁 ¡Garrafón(es) de obsequio registrado(s) con éxito!\n\nLos ${totalJugsCount} garrafón(es) se descontaron de tu carga en ruta sin sumar cobro en efectivo ($0.00).`);
+      } else {
+        alert(`✅ ¡Venta en calle registrada con éxito por $${calculatedTotal.toFixed(2)}!\n\nLos garrafones se descontaron de tu viaje activo y se sumaron a tu corte.`);
+      }
     } catch (e: any) {
       alert('Error al registrar venta directa: ' + e.message);
     } finally {
@@ -923,17 +938,20 @@ export default function DeliveryRoute({
       const baseItems = itemsTextParts.join(', ');
       const isTrf = takeOrderPaymentMethod === 'transfer';
       const isBorrowed = takeOrderPaymentMethod === 'borrowed';
+      const isGift = takeOrderPaymentMethod === 'gift';
 
       const orderPayload: any = {
         id: generateOrderUUID(),
         customer_name: takeOrderCustomerName.trim(),
         phone: takeOrderPhone.trim() || null,
         address: takeOrderAddress.trim(),
-        items: `${baseItems} [Horario: ${takeOrderDeliveryTime}]`,
-        total_price: calculatedTotal,
+        items: isGift
+          ? `${baseItems} [OBSEQUIO/REGALO] [Horario: ${takeOrderDeliveryTime}]`
+          : `${baseItems} [Horario: ${takeOrderDeliveryTime}]`,
+        total_price: isGift ? 0 : calculatedTotal,
         status: 'assigned', // Asignado de inmediato para que aparezca en la ruta del chofer
         source: 'route_driver',
-        payment_method: isBorrowed ? 'Garrafones Prestados' : (isTrf ? 'transfer' : 'cash'),
+        payment_method: isGift ? 'Obsequio / Regalo' : (isBorrowed ? 'Garrafones Prestados' : (isTrf ? 'transfer' : 'cash')),
         is_borrowed: isBorrowed,
         borrowed_status: isBorrowed ? 'pending' : null,
         assigned_to_name: driverName,
@@ -954,17 +972,18 @@ export default function DeliveryRoute({
 
       // Notificaciones a Admin y Planta
       try {
+        const formattedTotal = isGift ? 'Obsequio ($0.00)' : `$${calculatedTotal.toFixed(2)}`;
         await supabase.from('notifications_log').insert([
           {
-            title: '📋 Nuevo Pedido Tomado en Ruta',
-            message: `${driverName} tomó un pedido para ${orderPayload.customer_name} (${orderPayload.address}). Total: $${calculatedTotal.toFixed(2)}. Horario: ${takeOrderDeliveryTime}`,
+            title: isGift ? '🎁 Nuevo Pedido de Obsequio en Ruta' : '📋 Nuevo Pedido Tomado en Ruta',
+            message: `${driverName} tomó un pedido para ${orderPayload.customer_name} (${orderPayload.address}). Total: ${formattedTotal}. Horario: ${takeOrderDeliveryTime}`,
             type: 'order',
             user_role: 'admin',
             is_read: false
           },
           {
-            title: '📋 Nuevo Pedido Tomado en Ruta',
-            message: `${driverName} tomó un pedido para ${orderPayload.customer_name} (${orderPayload.address}). Total: $${calculatedTotal.toFixed(2)}. Horario: ${takeOrderDeliveryTime}`,
+            title: isGift ? '🎁 Nuevo Pedido de Obsequio en Ruta' : '📋 Nuevo Pedido Tomado en Ruta',
+            message: `${driverName} tomó un pedido para ${orderPayload.customer_name} (${orderPayload.address}). Total: ${formattedTotal}. Horario: ${takeOrderDeliveryTime}`,
             type: 'order',
             user_role: 'operator',
             is_read: false
@@ -1588,21 +1607,31 @@ export default function DeliveryRoute({
 
             {/* Total a Cobrar */}
             {(() => {
-              const total = Object.entries(directSaleItems).reduce((acc, [pId, q]) => {
+              const rawTotal = Object.entries(directSaleItems).reduce((acc, [pId, q]) => {
                 const prod = catalogProducts.find(p => p.id === pId);
                 return acc + (Number(prod?.price || 0) * q);
               }, 0);
+              const isGift = directSalePaymentMethod === 'gift';
+              const total = isGift ? 0 : rawTotal;
               return (
-                <div className="bg-emerald-50 dark:bg-emerald-950/40 p-4 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between">
+                <div className={`p-4 rounded-2xl border flex items-center justify-between transition-colors ${
+                  isGift 
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60' 
+                    : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60'
+                }`}>
                   <div>
-                    <span className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-400 tracking-wider block">
-                      Total de la Venta
+                    <span className={`text-[10px] font-black uppercase tracking-wider block ${
+                      isGift ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'
+                    }`}>
+                      {isGift ? '🎁 Garrafón de Obsequio' : 'Total de la Venta'}
                     </span>
                     <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                      {directSalePaymentMethod === 'borrowed' ? 'Se registra como Fiado' : 'Monto a Cobrar'}
+                      {isGift ? 'Cortesía sin costo ($0.00)' : directSalePaymentMethod === 'borrowed' ? 'Se registra como Fiado' : 'Monto a Cobrar'}
                     </span>
                   </div>
-                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                  <span className={`text-2xl font-black ${
+                    isGift ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                  }`}>
                     ${total.toFixed(2)}
                   </span>
                 </div>
@@ -1718,7 +1747,7 @@ export default function DeliveryRoute({
               <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
                 3. Forma de Pago
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => setDirectSalePaymentMethod('cash')}
@@ -1756,6 +1785,19 @@ export default function DeliveryRoute({
                 >
                   <PackageCheck size={18} className="mx-auto mb-1" />
                   <span className="text-[10px] font-black uppercase block">Fiado</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDirectSalePaymentMethod('gift')}
+                  className={`p-3 rounded-2xl border text-center transition-all ${
+                    directSalePaymentMethod === 'gift'
+                      ? 'bg-rose-500 text-white border-rose-500 shadow-md'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Gift size={18} className="mx-auto mb-1" />
+                  <span className="text-[10px] font-black uppercase block">Regalo</span>
                 </button>
               </div>
 
@@ -1914,20 +1956,32 @@ export default function DeliveryRoute({
               </div>
 
               {/* Total acumulado */}
-              <div className="flex items-center justify-between p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800/40">
-                <span className="text-xs font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                  Total Estimado a Cobrar
-                </span>
-                <span className="text-base font-black text-emerald-600 dark:text-emerald-400">
-                  $
-                  {Object.entries(takeOrderItems)
-                    .reduce((acc, [pId, q]) => {
-                      const p = catalogProducts.find(item => item.id === pId);
-                      return acc + (Number(p?.price) || 0) * Number(q);
-                    }, 0)
-                    .toFixed(2)}
-                </span>
-              </div>
+              {(() => {
+                const rawTotal = Object.entries(takeOrderItems).reduce((acc, [pId, q]) => {
+                  const p = catalogProducts.find(item => item.id === pId);
+                  return acc + (Number(p?.price) || 0) * Number(q);
+                }, 0);
+                const isGift = takeOrderPaymentMethod === 'gift';
+                const total = isGift ? 0 : rawTotal;
+                return (
+                  <div className={`flex items-center justify-between p-3 rounded-2xl border transition-colors ${
+                    isGift
+                      ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/40'
+                      : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/40'
+                  }`}>
+                    <span className={`text-xs font-black uppercase tracking-wider ${
+                      isGift ? 'text-rose-800 dark:text-rose-300' : 'text-emerald-800 dark:text-emerald-300'
+                    }`}>
+                      {isGift ? '🎁 Total Estimado (Obsequio)' : 'Total Estimado a Cobrar'}
+                    </span>
+                    <span className={`text-base font-black ${
+                      isGift ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                    }`}>
+                      ${total.toFixed(2)}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Datos del Cliente y Entrega */}
@@ -2094,7 +2148,7 @@ export default function DeliveryRoute({
               <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
                 3. Forma de Pago Esperada
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => setTakeOrderPaymentMethod('cash')}
@@ -2132,6 +2186,19 @@ export default function DeliveryRoute({
                 >
                   <PackageCheck size={18} className="mx-auto mb-1" />
                   <span className="text-[10px] font-black uppercase block">Fiado</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTakeOrderPaymentMethod('gift')}
+                  className={`p-3 rounded-2xl border text-center transition-all ${
+                    takeOrderPaymentMethod === 'gift'
+                      ? 'bg-rose-500 text-white border-rose-500 shadow-md'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Gift size={18} className="mx-auto mb-1" />
+                  <span className="text-[10px] font-black uppercase block">Regalo</span>
                 </button>
               </div>
             </div>
