@@ -362,13 +362,13 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
       const effectiveTimestamp = order.borrowed_paid_at || order.created_at;
       const effectiveDateStr = effectiveTimestamp ? getLocalDateString(effectiveTimestamp) : '';
 
-      // Driver restriction: strictly own sales and max 2 days (based on payment/order date)
+      // Driver restriction: strictly own sales and strictly today (resets automatically at 00:00 hrs)
       if (userRole === 'driver') {
         const isOwn = namesMatch(order.assigned_to_name, userName) ||
           (order.items && userName && order.items.toLowerCase().includes(`[cobrado por: ${userName.toLowerCase()}]`));
         if (!isOwn) return false;
 
-        if (effectiveDateStr && effectiveDateStr < twoDaysAgoStr) return false;
+        if (effectiveDateStr && effectiveDateStr < todayStr) return false;
       }
 
       // Date filtering (uses borrowed_paid_at for recovered loans paid today)
@@ -560,9 +560,9 @@ export default function TransferSales({ userRole, userName = 'Usuario' }: Transf
               className="bg-transparent text-xs font-bold text-slate-700 dark:text-slate-200 outline-none w-full cursor-pointer"
             >
               <option value="today">Ventas de Hoy</option>
-              <option value="yesterday">Ventas de Ayer</option>
               {userRole !== 'driver' && (
                 <>
+                  <option value="yesterday">Ventas de Ayer</option>
                   <option value="week">Últimos 7 Días</option>
                   <option value="all">Todas las Fechas</option>
                 </>

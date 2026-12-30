@@ -91,7 +91,8 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
 
   // Master scope filter for admin: 'all' (unified/global), 'plant' (planta), 'drivers' (repartidores)
   const [adminSalesScope, setAdminSalesScope] = useState<'all' | 'plant' | 'drivers'>('all');
-  const [timePeriod, setTimePeriod] = useState<'today' | 'week' | 'month' | 'all'>(userRole === 'driver' ? 'today' : 'all');
+  const isEmployeeRole = userRole === 'operator' || userRole === 'driver';
+  const [timePeriod, setTimePeriod] = useState<'today' | 'week' | 'month' | 'all'>(isEmployeeRole ? 'today' : 'all');
 
   const filterByTimePeriod = (list: any[]) => {
     const todayStr = getLocalDateString();
@@ -105,10 +106,12 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
     monthStart.setHours(0, 0, 0, 0);
 
     return list.filter(sale => {
-      if (!sale.created_at) return true;
+      if (!sale.created_at) return false;
       const saleDate = new Date(sale.created_at);
       
-      if (timePeriod === 'today') {
+      // Para repartidores y ventas en local (operadores), se muestra estrictamente el día de hoy (24 hrs, se reinicia a las 00:00 hrs).
+      // Solo administradores y supervisores pueden consultar el historial acumulado.
+      if (isEmployeeRole || timePeriod === 'today') {
         const dStr = getLocalDateString(sale.created_at);
         return dStr === todayStr;
       }
@@ -2543,25 +2546,11 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-2">
                       Período de Ventas:
                     </span>
-                    <div className="bg-slate-100 p-1 rounded-xl flex gap-1">
-                      {[
-                        { id: 'today', label: 'Hoy' },
-                        { id: 'week', label: 'Semana' },
-                        { id: 'month', label: 'Mes' },
-                        { id: 'all', label: 'Histórico' },
-                      ].map((p) => (
-                        <button
-                          key={p.id}
-                          onClick={() => setTimePeriod(p.id as any)}
-                          className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
-                            timePeriod === p.id 
-                              ? 'bg-white text-sky-600 shadow-sm font-black' 
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
+                    <div className="bg-emerald-50 border border-emerald-200/60 px-3 py-1.5 rounded-xl flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="text-[10px] font-black text-emerald-700 uppercase tracking-wider">
+                        Turno de Hoy (24 hrs · Reinicio a las 00:00 hrs)
+                      </span>
                     </div>
                   </div>
 
@@ -2569,14 +2558,14 @@ export default function Finances({ initialTab = 'metrics', userRole, userName }:
                     <div className="bg-white p-6 rounded-[32px] border border-slate-200 shadow-sm relative overflow-hidden flex flex-col justify-between">
                       <div>
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">
-                          {timePeriod === 'today' ? 'Mis Ventas del Día' : timePeriod === 'week' ? 'Mis Ventas de la Semana' : timePeriod === 'month' ? 'Mis Ventas del Mes' : 'Mis Ventas Históricas'}
+                          Mis Ventas del Día
                         </p>
                         <p className="text-3xl font-black text-slate-800 mt-3">
                           ${getFilteredSales().reduce((acc, sale) => acc + Number(sale.total_price || 0), 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                       </div>
                       <span className="text-[10px] text-slate-400 block mt-2 font-bold italic">
-                        {timePeriod === 'today' ? 'Total de efectivo y crédito recaudado hoy' : 'Total acumulado en el período seleccionado'}
+                        Total recaudado en el turno de hoy (se reinicia automáticamente a las 00:00 hrs)
                       </span>
                       <div className="absolute top-6 right-6 w-10 h-10 bg-emerald-50 text-emerald-500 rounded-2xl flex items-center justify-center">
                         <DollarSign size={20} />

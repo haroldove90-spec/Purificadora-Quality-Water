@@ -65,6 +65,8 @@ interface Customer {
 
 export default function SalesHistory({ userRole }: { userRole: string }) {
   const isDriver = userRole === 'driver' || userRole?.startsWith('driver');
+  const isOperator = userRole === 'operator';
+  const isEmployee = isDriver || isOperator;
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -74,13 +76,14 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
   // Selection & filtering
   const [selectedCustomerName, setSelectedCustomerName] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    if (isDriver) {
-      d.setDate(d.getDate() - 2); // Limit driver to last 2 days
+    if (isDriver || isOperator) {
+      // Repartidores y venta en local: solo el turno de hoy (se reinicia a las 00:00 hrs)
+      return getLocalDateString();
     } else {
-      d.setDate(d.getDate() - 30); // Default 30 days ago
+      const d = new Date();
+      d.setDate(d.getDate() - 30); // Default 30 days ago for admin/supervisor
+      return getLocalDateString(d);
     }
-    return getLocalDateString(d);
   });
 
   const [endDate, setEndDate] = useState(() => {
@@ -208,9 +211,13 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
       const matchName = namesMatch(orderName, selectedCustomerName);
       if (!matchName) return false;
 
-      // Filter by date range
+      // Filter by date range (para repartidores y venta en local/operadores se limita al día actual que se reinicia a las 00:00 hrs)
       const orderDate = getLocalDateString(o.created_at);
-      if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
+      if (isEmployee) {
+        if (orderDate !== getLocalDateString()) return false;
+      } else {
+        if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
+      }
 
       // Filter by status
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
@@ -231,9 +238,13 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
   // Get ALL orders filtered globally (Auditor's Smart Search View)
   const getFilteredGlobalOrders = () => {
     return orders.filter(o => {
-      // Filter by date range
+      // Filter by date range (para repartidores y venta en local/operadores se limita al día actual que se reinicia a las 00:00 hrs)
       const orderDate = getLocalDateString(o.created_at);
-      if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
+      if (isEmployee) {
+        if (orderDate !== getLocalDateString()) return false;
+      } else {
+        if (orderDate && (orderDate < startDate || orderDate > endDate)) return false;
+      }
 
       // Filter by status
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
@@ -705,25 +716,31 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
                 {/* Filter Controls Row */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50/50 p-4 rounded-2xl border border-slate-100">
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">Fecha Inicio</label>
+                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">
+                      {isEmployee ? 'Fecha (Turno 24h)' : 'Fecha Inicio'}
+                    </label>
                     <div className="relative">
                       <input 
                         type="date"
                         value={startDate}
+                        disabled={isEmployee}
                         onChange={(e) => setStartDate(e.target.value)}
-                        className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600"
+                        className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600 disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">Fecha Fin</label>
+                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">
+                      {isEmployee ? 'Reinicio Automático' : 'Fecha Fin'}
+                    </label>
                     <div className="relative">
                       <input 
                         type="date"
                         value={endDate}
+                        disabled={isEmployee}
                         onChange={(e) => setEndDate(e.target.value)}
-                        className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600"
+                        className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600 disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
@@ -1025,22 +1042,28 @@ export default function SalesHistory({ userRole }: { userRole: string }) {
                 {/* Filters */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50/50 p-4 rounded-2xl border border-slate-100">
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">Fecha Inicio</label>
+                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">
+                      {isEmployee ? 'Fecha (Turno 24h)' : 'Fecha Inicio'}
+                    </label>
                     <input 
                       type="date"
                       value={startDate}
+                      disabled={isEmployee}
                       onChange={(e) => setStartDate(e.target.value)}
-                      className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600"
+                      className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600 disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">Fecha Fin</label>
+                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block ml-1">
+                      {isEmployee ? 'Reinicio Automático' : 'Fecha Fin'}
+                    </label>
                     <input 
                       type="date"
                       value={endDate}
+                      disabled={isEmployee}
                       onChange={(e) => setEndDate(e.target.value)}
-                      className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600"
+                      className="w-full bg-white p-3 border-none rounded-xl font-bold text-xs focus:ring-2 focus:ring-indigo-500 outline-none text-slate-600 disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                   </div>
 

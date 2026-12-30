@@ -1340,15 +1340,21 @@ export default function DeliveryRoute({
     d.status === 'assigned' || d.status === 'pending' || d.status === 'pickup_assigned' || d.status === 'pickup_pending'
   );
 
-  const twoDaysAgo = new Date();
-  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-  twoDaysAgo.setHours(0, 0, 0, 0);
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
 
   const completedDeliveries = driverDeliveries.filter(d => {
     if (d.status !== 'delivered' && d.status !== 'pickup_confirmed' && d.status !== 'pending_payment') return false;
-    // Driver history limited strictly to the last 2 days
     const createdDate = new Date(d.created_at || d.updated_at || Date.now());
-    return createdDate >= twoDaysAgo;
+    // Administradores y supervisores conservan historial previo;
+    // para repartidores, solo se muestran las entregas/ventas del día laborado (se reinicia automáticamente a las 00:00 hrs)
+    if (isRealAdminOrSupervisor) {
+      const twoDaysAgo = new Date();
+      twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+      twoDaysAgo.setHours(0, 0, 0, 0);
+      return createdDate >= twoDaysAgo;
+    }
+    return createdDate >= todayStart;
   });
 
 
